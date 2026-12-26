@@ -1,8 +1,9 @@
 """Step 2: the review screen. Runs only on your own machine (127.0.0.1)."""
 from __future__ import annotations
 
+import hashlib
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import cv2
 from flask import Flask, abort, jsonify, request, send_file, Response
@@ -15,17 +16,28 @@ from .project import ATTENTION, STATUSES, Project, final_year
 STATIC = Path(__file__).parent / "static"
 
 
-def _jpeg(img, size: int) -> Response:
-    ok, buf = cv2.imencode(".jpg", resize_max(img, size), [cv2.IMWRITE_JPEG_QUALITY, 88])
-    resp = Response(buf.tobytes(), mimetype="image/jpeg")
-    resp.headers["Cache-Control"] = "no-store"
+def _encode(img, size: int) -> bytes:
+    return cv2.imencode(".jpg", resize_max(img, size), [cv2.IMWRITE_JPEG_QUALITY, 88])[1].tobytes()
+
+
+def _respond(data: bytes, versioned: bool) -> Response:
+    """A URL that carries the picture's current revision never changes, so the browser may keep it."""
+    resp = Response(data, mimetype="image/jpeg")
+    resp.headers["Cache-Control"] = "private, max-age=31536000, immutable" if versioned else "no-store"
     return resp
+
+
+def _rev(it: dict) -> str:
+    """Changes whenever the result picture would change."""
+    return hashlib.sha1(json.dumps([it["status"] == "original", it["recipe"], it.get("sig")],
+                                   sort_keys=True).encode()).hexdigest()[:10]
 
 
 def _public(it: dict) -> dict:
     year, src = final_year(it)
-    return {"id": it["id"], "relpath": it["relpath"], "status": it["status"],
-            "flags": it.get("flags", []), "recipe": it["recipe"], "proposed": it["proposed"],
+    return {"id": it["id"], "relpath": it["relpath"], "status": it["status"], "rev": _rev(it),
+            "folder": str(PurePosixPath(it["relpath"]).parent),
+            "flags": it.get("flags", []), "recipe": it["recipe"],
             "attention": bool(ATTENTION & set(it.get("flags", []))),
             "edited": it["recipe"] != it["proposed"],
             "year": year, "year_from": src, "year_user": it.get("year_user"),
@@ -85,28 +97,44 @@ def create_app(proj: Project) -> Flask:
 
     @app.post("/api/bulk")
     def bulk():
+        folder = (request.get_json(silent=True) or {}).get("folder")
         n = 0
         for it in proj.items(("pending",)):
+            if folder and str(PurePosixPath(it["relpath"]).parent) != folder:
+                continue
             if not (ATTENTION & set(it.get("flags", []))):
                 it["status"] = "approved"
                 proj.put(it)
                 n += 1
         return jsonify({"approved": n})
 
+    thumbs = proj.root / "thumbs"
+    thumbs.mkdir(exist_ok=True)
+
     @app.get("/img/<iid>/<kind>")
     def img(iid, kind):
         it = item_or_404(iid)
-        size = min(int(request.args.get("s", 1100)), 1600)
+        size = max(64, min(int(request.args.get("s", 1100)), 1600))
+        rev = _rev(it)
+        versioned = request.args.get("v") == rev
+        if kind == "after" and size <= 400:
+            # grid thumbnails: rendered once, kept on disk until the recipe changes
+            cached = thumbs / f"{iid}_{rev}_{size}.jpg"
+            if cached.exists():
+                return _respond(cached.read_bytes(), versioned)
         src = load_image(proj.proxy_path(iid))
         if kind == "before":
-            return _jpeg(src, size)
+            return _respond(_encode(src, size), versioned)
         if kind == "frame":      # turned and straightened, not yet cropped: for the crop editor
-            return _jpeg(apply_geometry(src, it["recipe"], crop=False), size)
-        if kind == "after":
-            if it["status"] == "original":
-                return _jpeg(src, size)
-            return _jpeg(apply_recipe(src, it["recipe"]), size)
-        abort(404)
+            return _respond(_encode(apply_geometry(src, it["recipe"], crop=False), size), versioned)
+        if kind != "after":
+            abort(404)
+        data = _encode(src if it["status"] == "original" else apply_recipe(src, it["recipe"]), size)
+        if size <= 400:
+            for old in thumbs.glob(f"{iid}_*.jpg"):
+                old.unlink(missing_ok=True)
+            cached.write_bytes(data)
+        return _respond(data, versioned)
 
     # ---- people --------------------------------------------------------
     @app.get("/api/people")
@@ -147,7 +175,7 @@ def create_app(proj: Project) -> Flask:
         p = proj.face_path(fid)
         if not p.exists():
             abort(404)
-        return send_file(p, mimetype="image/jpeg")
+        return send_file(p, mimetype="image/jpeg", max_age=86400)
 
     return app
 

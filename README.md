@@ -119,7 +119,8 @@ Left: the original scan. Right: the result. Controls along the bottom:
 - **Enhance** strength from 0 to 100 %, with **Colour & fading** and **Contrast** on or off.
 - **Year**: type it if you know it. This beats every estimate.
 - **Approve** uses the result. **Keep original** copies the scan into the library exactly as it is. **Leave out** drops it from the library and video (blank frames, duplicates). **Reset** goes back to the automatic proposal.
-- **Approve all without warnings** approves everything still to review that has no warning flag.
+- **Approve all without warnings** approves everything still to review that has no warning flag. Pick a folder first to approve one box at a time.
+- The grid shows 120 pictures per page with a folder filter, so it stays quick with thousands of scans. Decisions save in the background, so you can press `A` as fast as you can judge.
 
 Keys: `A` approve, `O` keep original, `X` leave out, `R` / `Shift+R` turn, `F` mirror, `←` `→` previous and next, `Esc` back to the grid.
 
@@ -171,7 +172,7 @@ Output is a 1080p H.264 `.mp4` that plays on phones, TVs and in messaging apps. 
 ## How non-destructive works
 
 - The scans folder is never opened for writing. `init` refuses to put the project or library inside it.
-- The project folder holds `archive.db` (recipes, decisions, faces, names), `proxy/` (screen-size working copies) and `faces/` (thumbnails). Delete the project folder and you are back to just your scans.
+- The project folder holds `archive.db` (recipes, decisions, faces, names), `proxy/` (screen-size working copies), `thumbs/` (grid thumbnails) and `faces/` (face thumbnails). Delete the project folder and you are back to just your scans.
 - A recipe is plain data, for example:
   `{"rot": 90, "flip": false, "angle": -1.2, "crop": [0.10, 0.10, 0.90, 0.90], "enhance": {"strength": 0.8, "color": true, "contrast": true}}`
 - Back up the scans folder and the project folder. Together they reproduce the whole library.
