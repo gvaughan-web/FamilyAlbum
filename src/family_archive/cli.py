@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 from collections import Counter
+from pathlib import Path
 
 from .project import ATTENTION, Project
 
@@ -28,6 +30,8 @@ def main(argv=None) -> None:
     p = cmd("review", "open the review screen in your browser")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--host", default=os.environ.get("FARCHIVE_HOST", "127.0.0.1"),
+                   help="address to listen on (default 127.0.0.1: this computer only)")
 
     cmd("faces", "find and group faces (then name them on the People page)")
     cmd("dates", "estimate years from named people's ages and folder names")
@@ -57,6 +61,10 @@ def main(argv=None) -> None:
         print(f"Project:  {proj.root}\nScans:    {proj.source}  ({len(proj.source_files())} images, read-only)"
               f"\nLibrary:  {proj.output}\nNext: farchive analyze -p \"{proj.root}\"")
         return
+    auto = os.environ.get("FARCHIVE_AUTO_INIT_SOURCE")   # set in the Docker image
+    if auto and not (Path(a.project) / "project.json").exists():
+        Project.create(a.project, auto)
+        print(f"Created a new project in {Path(a.project).resolve()} for the scans in {auto}")
     proj = Project(a.project)
     if a.cmd == "analyze":
         from .analyze import analyze
@@ -65,7 +73,7 @@ def main(argv=None) -> None:
         print("Next: farchive review")
     elif a.cmd == "review":
         from .web import serve
-        serve(proj, a.port, not a.no_browser)
+        serve(proj, a.port, not a.no_browser, a.host)
     elif a.cmd == "faces":
         from .faces import scan_faces
         n = scan_faces(proj)
