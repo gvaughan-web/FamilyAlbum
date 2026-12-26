@@ -7,3 +7,4 @@ dist/
 # never commit family photos or project workspaces
 *.db
 /projects/
+.env

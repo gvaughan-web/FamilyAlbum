@@ -152,11 +152,12 @@ def create_app(proj: Project) -> Flask:
     return app
 
 
-def serve(proj: Project, port: int = 8765, open_browser: bool = True) -> None:
+def serve(proj: Project, port: int = 8765, open_browser: bool = True, host: str = "127.0.0.1") -> None:
+    """host stays 127.0.0.1 unless running in a container, where the published port decides who can reach it."""
     app = create_app(proj)
     url = f"http://127.0.0.1:{port}"
-    print(f"Review screen: {url}   (Ctrl+C to stop)")
+    print(f"Review screen: {url}   (Ctrl+C to stop)", flush=True)
     if open_browser:
         import threading, webbrowser
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()
-    app.run(host="127.0.0.1", port=port, threaded=True)
+    app.run(host=host, port=port, threaded=True)

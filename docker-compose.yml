@@ -1,0 +1,26 @@
+# Copy .env.example to .env and set the two folders before first use.
+#
+#   docker compose run --rm farchive analyze     run any farchive command
+#   docker compose up review                     review screen at http://localhost:8765
+
+x-farchive: &farchive
+  build: .
+  image: family-archive
+  volumes:
+    - "${SCANS_DIR:?Set SCANS_DIR in the .env file}:/scans:ro"     # read-only: scans cannot be changed
+    - "${PROJECT_DIR:?Set PROJECT_DIR in the .env file}:/project"
+    - models:/models
+
+services:
+  farchive:
+    <<: *farchive
+    profiles: ["cli"]
+
+  review:
+    <<: *farchive
+    command: ["review", "--no-browser"]
+    ports:
+      - "127.0.0.1:${PORT:-8765}:8765"     # reachable from this computer only
+
+volumes:
+  models:
