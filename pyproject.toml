@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "family-archive"
+version = "0.1.0"
+description = "Non-destructive clean-up, review and organisation of scanned family photos and slides, plus a chronological family video."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+  "numpy>=1.24",
+  "opencv-python>=4.8",
+  "pillow>=10.1",
+  "flask>=3.0",
+  "scipy>=1.11",
+  "uniface[cpu]>=4.7,<5",
+]
+
+[project.scripts]
+farchive = "family_archive.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+family_archive = ["static/*"]

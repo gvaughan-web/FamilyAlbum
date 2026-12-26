@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Family Archive – review</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { --bg:#16181b; --panel:#1f2226; --line:#30343a; --text:#e8e6e1; --dim:#9a9a94;
+          --ok:#5fa777; --warn:#d9a441; --bad:#c8665b; --accent:#7aa7d6; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif; }
+  header { position:sticky; top:0; z-index:5; background:var(--panel); border-bottom:1px solid var(--line);
+           display:flex; flex-wrap:wrap; gap:10px; align-items:center; padding:10px 16px; }
+  header h1 { font-size:16px; margin:0 12px 0 0; font-weight:600; }
+  button, select, input { font:inherit; color:var(--text); background:#2a2e33; border:1px solid var(--line);
+           border-radius:6px; padding:6px 11px; }
+  button { cursor:pointer; } button:hover { border-color:#555b63; }
+  button.on { background:var(--accent); color:#10151b; border-color:var(--accent); }
+  button.ok { background:var(--ok); color:#0e1a12; border-color:var(--ok); font-weight:600; }
+  .spacer { flex:1; } .dim { color:var(--dim); }
+  #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:12px; padding:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; cursor:pointer; }
+  .card img { width:100%; height:160px; object-fit:contain; background:#0e0f11; display:block; }
+  .card .meta { padding:6px 9px; font-size:12px; display:flex; gap:6px; align-items:center; }
+  .card .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; color:var(--dim); }
+  .dot { width:9px; height:9px; border-radius:50%; flex:none; background:#666; }
+  .dot.approved { background:var(--ok); } .dot.original { background:var(--accent); }
+  .dot.excluded { background:var(--bad); } .dot.pending.attention { background:var(--warn); }
+  #detail { position:fixed; inset:0; background:var(--bg); z-index:10; display:none; flex-direction:column; }
+  #detail.open { display:flex; }
+  #views { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:10px; }
+  .view { position:relative; min-height:0; display:flex; flex-direction:column; align-items:center; justify-content:center; background:#0e0f11; border-radius:8px; overflow:hidden; }
+  .view > .label { position:absolute; top:8px; left:10px; font-size:12px; color:var(--dim); background:#0009; padding:1px 7px; border-radius:4px; z-index:2; }
+  .view img { max-width:100%; max-height:100%; object-fit:contain; display:block; }
+  #cropwrap { position:relative; display:none; max-width:100%; max-height:100%; touch-action:none; }
+  #cropwrap img { max-height:calc(100vh - 290px); }
+  #cropbox { position:absolute; border:2px solid #fff; box-shadow:0 0 0 4000px #000a; cursor:move; }
+  #cropbox i { position:absolute; width:18px; height:18px; background:#fff; border-radius:50%; }
+  #cropbox i[data-h=tl]{left:-10px;top:-10px;cursor:nwse-resize} #cropbox i[data-h=tr]{right:-10px;top:-10px;cursor:nesw-resize}
+  #cropbox i[data-h=bl]{left:-10px;bottom:-10px;cursor:nesw-resize} #cropbox i[data-h=br]{right:-10px;bottom:-10px;cursor:nwse-resize}
+  #controls { background:var(--panel); border-top:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; }
+  #controls label { display:flex; gap:7px; align-items:center; font-size:13px; }
+  input[type=range] { padding:0; width:130px; } input[type=number] { width:86px; }
+  .flags span { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; background:#3a3320; color:var(--warn); margin-right:5px; }
+  .flags span.info { background:#2a2e33; color:var(--dim); }
+  #people { padding:16px; display:none; max-width:1100px; margin:auto; }
+  .cluster { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px; margin-bottom:12px; }
+  .cluster .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
+  .cluster img { width:72px; height:72px; object-fit:cover; border-radius:6px; margin:2px; cursor:pointer; }
+  table { border-collapse:collapse; } td, th { padding:4px 12px 4px 0; text-align:left; }
+  kbd { background:#2a2e33; border:1px solid var(--line); border-radius:4px; padding:0 5px; font-size:12px; }
+  @media (max-width:800px) { #views { grid-template-columns:1fr; grid-template-rows:1fr 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Family Archive</h1>
+  <button id="tabPhotos" class="on">Photos</button>
+  <button id="tabPeople">People</button>
+  <select id="filter" aria-label="Filter">
+    <option value="pending">To review</option>
+    <option value="attention">Needs a careful look</option>
+    <option value="approved">Approved</option>
+    <option value="original">Keep original</option>
+    <option value="excluded">Left out</option>
+    <option value="all">Everything</option>
+  </select>
+  <span id="counts" class="dim"></span>
+  <span class="spacer"></span>
+  <button id="bulk" title="Approve every picture still to review that has no warning">Approve all without warnings</button>
+</header>
+
+<main id="grid"></main>
+
+<section id="people">
+  <h2>People</h2>
+  <p class="dim">Faces that look alike are grouped. Type a name for each group you care about; give the same name to several
+  groups to join them (a child and the same person as an adult often land in separate groups). Click a face to take it out
+  of a group. Add birth years so pictures can be dated from how old people look, then press “Update date estimates”.</p>
+  <div id="persons"></div>
+  <p><button id="redate">Update date estimates</button> <span id="redateMsg" class="dim"></span></p>
+  <div id="clusters"></div>
+</section>
+
+<section id="detail">
+  <div id="views">
+    <div class="view"><span class="label">Original scan</span><img id="before" alt="Original scan"></div>
+    <div class="view"><span class="label" id="afterLabel">Proposed</span>
+      <img id="after" alt="Result">
+      <div id="cropwrap"><img id="frame" alt="Uncropped picture" draggable="false">
+        <div id="cropbox"><i data-h="tl"></i><i data-h="tr"></i><i data-h="bl"></i><i data-h="br"></i></div></div>
+    </div>
+  </div>
+  <div id="controls">
+    <button id="prev" title="Previous (←)">←</button>
+    <button id="next" title="Next (→)">→</button>
+    <span id="title" class="dim"></span>
+    <span class="flags" id="flags"></span>
+    <span class="spacer"></span>
+    <button id="rccw" title="Turn left (Shift+R)">↺</button>
+    <button id="rcw" title="Turn right (R)">↻</button>
+    <button id="flip" title="Mirror (F)">⇋ Mirror</button>
+    <label>Straighten <input type="range" id="angle" min="-10" max="10" step="0.1"><span id="angleV"></span></label>
+    <button id="cropBtn">Adjust crop</button>
+    <button id="cropNone">No crop</button>
+    <label>Enhance <input type="range" id="strength" min="0" max="1" step="0.05"><span id="strengthV"></span></label>
+    <label><input type="checkbox" id="color"> Colour &amp; fading</label>
+    <label><input type="checkbox" id="contrast"> Contrast</label>
+    <label>Year <input type="number" id="year" min="1820" max="2100" placeholder="unknown"></label>
+    <span id="yearFrom" class="dim"></span>
+    <button id="reset" title="Back to the automatic proposal">Reset</button>
+    <span class="spacer"></span>
+    <button id="exclude" title="Leave out of the library (X)">Leave out</button>
+    <button id="keep" title="Use the scan exactly as it is (O)">Keep original</button>
+    <button id="approve" class="ok" title="Approve (A)">Approve</button>
+    <button id="close" title="Back to grid (Esc)">Close</button>
+  </div>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+let items = [], shown = [], cur = -1, cropping = false, crop = null, bust = 0;
+const FLAG_TEXT = { orientation_uncertain:'Not sure which way up', big_crop:'Large crop', strong_color_fix:'Strong colour change',
+                    no_faces:'No faces: rotation not checked', rotated:'Auto-rotated' };
+const api = (url, body) => fetch(url, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {}).then(r => r.json());
+
+async function load() { items = await api('/api/items'); render(); }
+function matches(it, f) {
+  if (f === 'all') return true;
+  if (f === 'attention') return it.status === 'pending' && it.attention;
+  return it.status === f;
+}
+function render() {
+  const f = $('filter').value;
+  shown = items.filter(it => matches(it, f));
+  const c = s => items.filter(i => i.status === s).length;
+  $('counts').textContent = `${c('pending')} to review · ${c('approved')} approved · ${c('original')} kept as scanned · ${c('excluded')} left out`;
+  $('grid').innerHTML = shown.length ? '' : '<p class="dim">Nothing here.</p>';
+  shown.forEach((it, i) => {
+    const d = document.createElement('div'); d.className = 'card';
+    d.innerHTML = `<img loading="lazy" src="/img/${it.id}/after?s=360&v=${bust}" alt=""><div class="meta">
+      <span class="dot ${it.status} ${it.attention ? 'attention' : ''}"></span><span class="name"></span><span>${it.year || ''}</span></div>`;
+    d.querySelector('.name').textContent = it.relpath; d.querySelector('.name').title = it.relpath;
+    d.onclick = () => open(i);
+    $('grid').appendChild(d);
+  });
+}
+function open(i) {
+  if (i < 0 || i >= shown.length) return;
+  cur = i; setCropping(false); $('detail').classList.add('open'); show();
+}
+function show() {
+  const it = shown[cur]; if (!it) return closeDetail();
+  const r = it.recipe;
+  $('before').src = `/img/${it.id}/before?v=${bust}`;
+  $('after').src = `/img/${it.id}/after?v=${++bust}`;
+  $('afterLabel').textContent = it.status === 'original' ? 'Keeping the original scan' : it.status === 'approved' ? 'Approved' : it.status === 'excluded' ? 'Left out' : (it.edited ? 'Your adjustment' : 'Proposed');
+  $('title').textContent = `${cur + 1} / ${shown.length} · ${it.relpath}`;
+  $('flags').innerHTML = it.flags.map(f => `<span class="${['no_faces','rotated'].includes(f) ? 'info' : ''}">${FLAG_TEXT[f] || f}</span>`).join('');
+  $('angle').value = r.angle; $('angleV').textContent = (+r.angle).toFixed(1) + '°';
+  $('strength').value = r.enhance.strength; $('strengthV').textContent = Math.round(r.enhance.strength * 100) + '%';
+  $('color').checked = r.enhance.color; $('contrast').checked = r.enhance.contrast;
+  $('year').value = it.year_user || ''; $('year').placeholder = it.year || 'unknown';
+  $('yearFrom').textContent = it.year && !it.year_user ? `${it.year} (${it.year_from})` : '';
+  $('flip').classList.toggle('on', !!r.flip);
+}
+async function send(body, advance) {
+  const it = shown[cur]; if (!it) return;
+  const fresh = await api('/api/item/' + it.id, body);
+  Object.assign(it, fresh);
+  if (advance) { cur < shown.length - 1 ? cur++ : null; setCropping(false); }
+  show();
+}
+const edit = body => { if (shown[cur].status !== 'pending') body.status = 'pending'; return send(body); };
+function closeDetail() { $('detail').classList.remove('open'); cur = -1; render(); }
+
+function setCropping(on) {
+  cropping = on;
+  $('cropwrap').style.display = on ? 'block' : 'none';
+  $('after').style.display = on ? 'none' : 'block';
+  $('cropBtn').textContent = on ? 'Done cropping' : 'Adjust crop';
+  $('cropBtn').classList.toggle('on', on);
+  if (on) { const it = shown[cur]; crop = [...it.recipe.crop]; $('frame').src = `/img/${it.id}/frame?v=${++bust}`; drawCrop(); }
+}
+function drawCrop() {
+  const b = $('cropbox').style;
+  b.left = crop[0] * 100 + '%'; b.top = crop[1] * 100 + '%';
+  b.width = (crop[2] - crop[0]) * 100 + '%'; b.height = (crop[3] - crop[1]) * 100 + '%';
+}
+let drag = null;
+$('cropbox').addEventListener('pointerdown', e => {
+  e.preventDefault(); $('cropbox').setPointerCapture(e.pointerId);
+  drag = { h: e.target.dataset.h || 'move', x: e.clientX, y: e.clientY, start: [...crop] };
+});
+$('cropbox').addEventListener('pointermove', e => {
+  if (!drag) return;
+  const rect = $('frame').getBoundingClientRect();
+  const dx = (e.clientX - drag.x) / rect.width, dy = (e.clientY - drag.y) / rect.height, s = drag.start;
+  const cl = v => Math.min(1, Math.max(0, v)), min = 0.05;
+  if (drag.h === 'move') {
+    const mx = Math.min(1 - s[2], Math.max(-s[0], dx)), my = Math.min(1 - s[3], Math.max(-s[1], dy));
+    crop = [s[0] + mx, s[1] + my, s[2] + mx, s[3] + my];
+  } else {
+    crop = [...s];
+    if (drag.h.includes('l')) crop[0] = Math.min(cl(s[0] + dx), s[2] - min);
+    if (drag.h.includes('r')) crop[2] = Math.max(cl(s[2] + dx), s[0] + min);
+    if (drag.h.includes('t')) crop[1] = Math.min(cl(s[1] + dy), s[3] - min);
+    if (drag.h.includes('b')) crop[3] = Math.max(cl(s[3] + dy), s[1] + min);
+  }
+  drawCrop();
+});
+$('cropbox').addEventListener('pointerup', () => { drag = null; });
+
+$('cropBtn').onclick = async () => { if (cropping) { await edit({recipe:{crop}}); setCropping(false); } else setCropping(true); };
+$('cropNone').onclick = () => { setCropping(false); edit({recipe:{crop:[0,0,1,1]}}); };
+$('rcw').onclick = () => { setCropping(false); edit({op:'rot_cw'}); };
+$('rccw').onclick = () => { setCropping(false); edit({op:'rot_ccw'}); };
+$('flip').onclick = () => { setCropping(false); edit({op:'flip'}); };
+$('reset').onclick = () => { setCropping(false); edit({op:'reset'}); };
+$('angle').oninput = () => $('angleV').textContent = (+$('angle').value).toFixed(1) + '°';
+$('angle').onchange = () => { setCropping(false); edit({recipe:{angle:+$('angle').value}}); };
+$('strength').oninput = () => $('strengthV').textContent = Math.round($('strength').value * 100) + '%';
+const enh = () => edit({recipe:{enhance:{strength:+$('strength').value, color:$('color').checked, contrast:$('contrast').checked}}});
+$('strength').onchange = enh; $('color').onchange = enh; $('contrast').onchange = enh;
+$('year').onchange = () => send({year_user: $('year').value || null});
+const decide = async status => { if (cropping) await send({recipe:{crop}}); send({status}, true); };
+$('approve').onclick = () => decide('approved');
+$('keep').onclick = () => decide('original');
+$('exclude').onclick = () => decide('excluded');
+$('prev').onclick = () => { if (cur > 0) { cur--; setCropping(false); show(); } };
+$('next').onclick = () => { if (cur < shown.length - 1) { cur++; setCropping(false); show(); } };
+$('close').onclick = closeDetail;
+$('filter').onchange = render;
+$('bulk').onclick = async () => {
+  const n = items.filter(i => i.status === 'pending' && !i.attention).length;
+  if (!n || !confirm(`Approve ${n} pictures that have no warnings without looking at each one?\nYou can still change any of them afterwards.`)) return;
+  await api('/api/bulk', {}); load();
+};
+document.addEventListener('keydown', e => {
+  if (!$('detail').classList.contains('open') || ['INPUT','SELECT'].includes(e.target.tagName) && e.target.type !== 'range') return;
+  const k = e.key;
+  if (k === 'Escape') closeDetail(); else if (k === 'ArrowRight') $('next').click(); else if (k === 'ArrowLeft') $('prev').click();
+  else if (k === 'a') $('approve').click(); else if (k === 'o') $('keep').click(); else if (k === 'x') $('exclude').click();
+  else if (k === 'r') $('rcw').click(); else if (k === 'R') $('rccw').click(); else if (k === 'f') $('flip').click();
+});
+
+// ---- people
+function tab(people) {
+  $('grid').style.display = people ? 'none' : 'grid'; $('people').style.display = people ? 'block' : 'none';
+  $('tabPeople').classList.toggle('on', people); $('tabPhotos').classList.toggle('on', !people);
+  people ? loadPeople() : load();
+}
+$('tabPhotos').onclick = () => tab(false); $('tabPeople').onclick = () => tab(true);
+async function loadPeople() {
+  const data = await api('/api/people');
+  const names = Object.keys(data.people).sort();
+  $('persons').innerHTML = names.length ? '<table><tr><th>Name</th><th>Born</th></tr></table>' : '';
+  names.forEach(n => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = '<td></td><td><input type="number" min="1800" max="2100" placeholder="year"></td>';
+    tr.firstChild.textContent = n;
+    const inp = tr.querySelector('input'); inp.value = data.people[n] || '';
+    inp.onchange = () => api('/api/person', {name:n, birth_year: inp.value || null});
+    $('persons').querySelector('table').appendChild(tr);
+  });
+  $('clusters').innerHTML = data.clusters.length ? '' : '<p class="dim">No faces yet. Run <code>farchive faces</code> first.</p>';
+  data.clusters.forEach(c => {
+    const d = document.createElement('div'); d.className = 'cluster';
+    d.innerHTML = `<div class="row"><input placeholder="Who is this?" list="names"><button>Save</button>
+      <span class="dim">${c.count} face${c.count > 1 ? 's' : ''}${c.ages ? ` · looks ${c.ages[0]}–${c.ages[1]}` : ''}</span><span class="sug"></span></div><div class="faces"></div>`;
+    const inp = d.querySelector('input'); inp.value = c.name;
+    const save = async () => { await api('/api/cluster/' + c.cluster, {name: inp.value}); loadPeople(); };
+    d.querySelector('button').onclick = save;
+    inp.onkeydown = e => { if (e.key === 'Enter') save(); };
+    if (c.suggestion) {
+      const b = document.createElement('button'); b.textContent = `Looks like ${c.suggestion}: use that name`;
+      b.onclick = () => { inp.value = c.suggestion; save(); }; d.querySelector('.sug').appendChild(b);
+    }
+    c.faces.forEach(f => {
+      const im = document.createElement('img'); im.src = '/face/' + f.id; im.alt = ''; im.title = 'Click to remove from this group';
+      im.onclick = async () => { await api(`/api/face/${f.id}/split`, {}); loadPeople(); };
+      d.querySelector('.faces').appendChild(im);
+    });
+    $('clusters').appendChild(d);
+  });
+  let dl = $('names'); if (!dl) { dl = document.createElement('datalist'); dl.id = 'names'; document.body.appendChild(dl); }
+  dl.innerHTML = ''; names.forEach(n => { const o = document.createElement('option'); o.value = n; dl.appendChild(o); });
+}
+$('redate').onclick = async () => { const r = await api('/api/dates', {}); $('redateMsg').textContent = `Updated ${r.changed} pictures.`; };
+load();
+</script>
+</body>
+</html>

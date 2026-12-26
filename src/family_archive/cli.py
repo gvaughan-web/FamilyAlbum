@@ -1,0 +1,104 @@
+"""Command line: farchive init | analyze | review | faces | dates | export | video | status"""
+from __future__ import annotations
+
+import argparse
+import shutil
+from collections import Counter
+
+from .project import ATTENTION, Project
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(prog="farchive", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def cmd(name, help):
+        p = sub.add_parser(name, help=help)
+        p.add_argument("-p", "--project", default=".", help="project folder (default: current folder)")
+        return p
+
+    p = cmd("init", "create a project for a folder of scans")
+    p.add_argument("--source", required=True, help="folder holding the scans (never modified)")
+    p.add_argument("--output", help="where the organised library goes (default: <project>/library)")
+
+    p = cmd("analyze", "propose rotation, crop and enhancement for every scan")
+    p.add_argument("--no-faces", action="store_true", help="skip face-based rotation check (faster)")
+    p.add_argument("--force", action="store_true", help="re-analyse everything and discard past decisions")
+
+    p = cmd("review", "open the review screen in your browser")
+    p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--no-browser", action="store_true")
+
+    cmd("faces", "find and group faces (then name them on the People page)")
+    cmd("dates", "estimate years from named people's ages and folder names")
+
+    p = cmd("export", "write the organised library from approved pictures")
+    p.add_argument("--format", choices=["jpg", "tiff", "png"], default="jpg")
+    p.add_argument("--layout", choices=["date", "source"], default="date",
+                   help="date: decade/year folders; source: mirror the scan folders")
+    p.add_argument("--quality", type=int, default=95)
+
+    p = cmd("video", "make the family video")
+    p.add_argument("--out", default=None, help="output .mp4 (default: <library>/family.mp4)")
+    p.add_argument("--person", help="make a 'through the years' video for one named person instead")
+    p.add_argument("--title", default="Our Family")
+    p.add_argument("--seconds", type=float, help="seconds per picture")
+    p.add_argument("--music", help="audio file to play underneath (looped, faded out)")
+    p.add_argument("--max", type=int, dest="limit", help="use at most this many pictures, evenly spread")
+    p.add_argument("--years", help="only this range, e.g. 1960-1985")
+    p.add_argument("--size", default="1920x1080")
+    p.add_argument("--font", help="path to a .ttf/.otf font for titles")
+
+    cmd("status", "show progress")
+
+    a = ap.parse_args(argv)
+    if a.cmd == "init":
+        proj = Project.create(a.project, a.source, a.output)
+        print(f"Project:  {proj.root}\nScans:    {proj.source}  ({len(proj.source_files())} images, read-only)"
+              f"\nLibrary:  {proj.output}\nNext: farchive analyze -p \"{proj.root}\"")
+        return
+    proj = Project(a.project)
+    if a.cmd == "analyze":
+        from .analyze import analyze
+        c = analyze(proj, use_faces=not a.no_faces, force=a.force)
+        print(f"Done: {c['new']} analysed, {c['skipped']} already done, {c['failed']} unreadable.")
+        print("Next: farchive review")
+    elif a.cmd == "review":
+        from .web import serve
+        serve(proj, a.port, not a.no_browser)
+    elif a.cmd == "faces":
+        from .faces import scan_faces
+        n = scan_faces(proj)
+        print(f"Done: {n} new faces. Name people in `farchive review` → People.")
+    elif a.cmd == "dates":
+        from .dates import estimate_years
+        print(f"Updated the estimated year of {estimate_years(proj)} pictures.")
+    elif a.cmd == "export":
+        from .export import export
+        c = export(proj, a.format, a.layout, a.quality)
+        print(f"Done: {c['written']} written, {c['unchanged']} unchanged, {c['failed']} failed → {proj.output}")
+        if not c["exiftool"]:
+            print("Tip: install exiftool to stamp years and names into the files.")
+    elif a.cmd == "video":
+        from .video import build_video
+        w, h = (int(v) for v in a.size.lower().split("x"))
+        years = tuple(int(v) for v in a.years.split("-")) if a.years else None
+        default = f"{a.person} through the years.mp4" if a.person else "family.mp4"
+        out = build_video(proj, a.out or proj.output / default, person=a.person, seconds=a.seconds,
+                          size=(w, h), title=a.title, music=a.music, font=a.font,
+                          limit=a.limit, years=years)
+        print(f"Video: {out}")
+    elif a.cmd == "status":
+        items = proj.items()
+        c = Counter(i["status"] for i in items)
+        warn = sum(1 for i in items if i["status"] == "pending" and ATTENTION & set(i.get("flags", [])))
+        print(f"Scans folder: {proj.source}\nLibrary:      {proj.output}")
+        print(f"{len(items)} pictures: {c['pending']} to review ({warn} with warnings), {c['approved']} approved, "
+              f"{c['original']} kept as scanned, {c['excluded']} left out")
+        print(f"People named: {len(proj.people())}")
+        for tool in ("ffmpeg", "exiftool"):
+            print(f"{tool}: {'found' if shutil.which(tool) else 'not installed'}")
+
+
+if __name__ == "__main__":
+    main()

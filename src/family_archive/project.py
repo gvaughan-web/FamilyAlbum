@@ -1,0 +1,127 @@
+"""Project workspace: where recipes, previews and face data live.
+
+Originals are only ever opened for reading. Everything this tool decides
+about a picture is stored here, in a small SQLite database, as a "recipe"
+that can be changed or thrown away at any time.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import threading
+from pathlib import Path
+
+IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
+STATUSES = ("pending", "approved", "original", "excluded")
+# Flags that mean "a person should look at this before it is approved".
+ATTENTION = {"orientation_uncertain", "big_crop", "strong_color_fix"}
+
+DEFAULT_ENHANCE = {"strength": 0.8, "color": True, "contrast": True}
+
+
+def blank_recipe() -> dict:
+    return {"rot": 0, "flip": False, "angle": 0.0, "crop": [0.0, 0.0, 1.0, 1.0],
+            "enhance": dict(DEFAULT_ENHANCE)}
+
+
+def item_id(relpath: str) -> str:
+    return hashlib.sha1(relpath.encode("utf-8")).hexdigest()[:16]
+
+
+class Project:
+    def __init__(self, root: str | Path):
+        self.root = Path(root).expanduser().resolve()
+        cfg_file = self.root / "project.json"
+        if not cfg_file.exists():
+            raise SystemExit(f"No project.json in {self.root}. Run `farchive init` first, "
+                             "or pass --project.")
+        cfg = json.loads(cfg_file.read_text())
+        self.source = Path(cfg["source"])
+        self.output = Path(cfg["output"])
+        for sub in ("proxy", "faces"):
+            (self.root / sub).mkdir(exist_ok=True)
+        self.lock = threading.RLock()
+        self.db = sqlite3.connect(self.root / "archive.db", check_same_thread=False)
+        self.db.executescript("""
+            CREATE TABLE IF NOT EXISTS items(id TEXT PRIMARY KEY, relpath TEXT UNIQUE,
+                                             status TEXT, data TEXT);
+            CREATE TABLE IF NOT EXISTS faces(id INTEGER PRIMARY KEY, item TEXT, data TEXT,
+                                             emb BLOB, cluster INTEGER, person TEXT);
+            CREATE TABLE IF NOT EXISTS people(name TEXT PRIMARY KEY, birth_year INTEGER);
+            CREATE INDEX IF NOT EXISTS faces_item ON faces(item);
+        """)
+
+    @staticmethod
+    def create(root: str | Path, source: str | Path, output: str | Path | None = None) -> "Project":
+        root = Path(root).expanduser().resolve()
+        source = Path(source).expanduser().resolve()
+        if not source.is_dir():
+            raise SystemExit(f"Source folder not found: {source}")
+        output = Path(output).expanduser().resolve() if output else root / "library"
+        for p in (root, output):
+            if p == source or source in p.parents:
+                raise SystemExit("Keep the project and output folders OUTSIDE the scans folder, "
+                                 "so originals are never mixed with generated files.")
+        root.mkdir(parents=True, exist_ok=True)
+        (root / "project.json").write_text(json.dumps(
+            {"source": str(source), "output": str(output)}, indent=2))
+        return Project(root)
+
+    # ---- items -----------------------------------------------------------
+    def proxy_path(self, iid: str) -> Path:
+        return self.root / "proxy" / f"{iid}.jpg"
+
+    def face_path(self, fid: int) -> Path:
+        return self.root / "faces" / f"{fid}.jpg"
+
+    def get(self, iid: str) -> dict | None:
+        with self.lock:
+            row = self.db.execute("SELECT id, relpath, status, data FROM items WHERE id=?",
+                                  (iid,)).fetchone()
+        return self._row(row) if row else None
+
+    @staticmethod
+    def _row(row) -> dict:
+        d = json.loads(row[3])
+        d.update(id=row[0], relpath=row[1], status=row[2])
+        return d
+
+    def items(self, statuses: tuple[str, ...] | None = None) -> list[dict]:
+        with self.lock:
+            rows = self.db.execute("SELECT id, relpath, status, data FROM items "
+                                   "ORDER BY relpath").fetchall()
+        out = [self._row(r) for r in rows]
+        return [i for i in out if i["status"] in statuses] if statuses else out
+
+    def put(self, item: dict) -> None:
+        data = {k: v for k, v in item.items() if k not in ("id", "relpath", "status")}
+        with self.lock:
+            self.db.execute("INSERT INTO items(id, relpath, status, data) VALUES(?,?,?,?) "
+                            "ON CONFLICT(id) DO UPDATE SET status=excluded.status, data=excluded.data",
+                            (item["id"], item["relpath"], item["status"], json.dumps(data)))
+            self.db.commit()
+
+    def source_files(self) -> list[Path]:
+        return sorted(p for p in self.source.rglob("*")
+                      if p.suffix.lower() in IMAGE_EXTS and p.is_file()
+                      and not any(part.startswith(".") for part in p.relative_to(self.source).parts))
+
+    # ---- people ----------------------------------------------------------
+    def people(self) -> dict[str, int | None]:
+        with self.lock:
+            return dict(self.db.execute("SELECT name, birth_year FROM people").fetchall())
+
+    def set_person(self, name: str, birth_year: int | None) -> None:
+        with self.lock:
+            self.db.execute("INSERT INTO people(name, birth_year) VALUES(?,?) ON CONFLICT(name) "
+                            "DO UPDATE SET birth_year=excluded.birth_year", (name, birth_year))
+            self.db.commit()
+
+
+def final_year(item: dict) -> tuple[int | None, str]:
+    """Best year we have for a picture and where it came from."""
+    for key, src in (("year_user", "you"), ("year_hint", "folder/file name"), ("year_est", "estimated")):
+        if item.get(key):
+            return int(item[key]), src
+    return None, ""
