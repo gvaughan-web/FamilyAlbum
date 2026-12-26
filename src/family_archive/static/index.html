@@ -49,6 +49,9 @@
   .cluster .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:8px; }
   .cluster img { width:72px; height:72px; object-fit:cover; border-radius:6px; margin:2px; cursor:pointer; }
   table { border-collapse:collapse; } td, th { padding:4px 12px 4px 0; text-align:left; }
+  .pager { display:flex; gap:10px; align-items:center; justify-content:center; padding:12px 16px 0; }
+  .pager:empty { display:none; } #pagerBottom { padding-bottom:24px; }
+  #folder { max-width:260px; }
   kbd { background:#2a2e33; border:1px solid var(--line); border-radius:4px; padding:0 5px; font-size:12px; }
   @media (max-width:800px) { #views { grid-template-columns:1fr; grid-template-rows:1fr 1fr; } }
 </style>
@@ -66,12 +69,15 @@
     <option value="excluded">Left out</option>
     <option value="all">Everything</option>
   </select>
+  <select id="folder" aria-label="Folder"><option value="">All folders</option></select>
   <span id="counts" class="dim"></span>
   <span class="spacer"></span>
   <button id="bulk" title="Approve every picture still to review that has no warning">Approve all without warnings</button>
 </header>
 
+<nav class="pager" id="pagerTop"></nav>
 <main id="grid"></main>
+<nav class="pager" id="pagerBottom"></nav>
 
 <section id="people">
   <h2>People</h2>
@@ -80,7 +86,9 @@
   of a group. Add birth years so pictures can be dated from how old people look, then press “Update date estimates”.</p>
   <div id="persons"></div>
   <p><button id="redate">Update date estimates</button> <span id="redateMsg" class="dim"></span></p>
+  <p><label><input type="checkbox" id="singles"> Also show faces seen only once</label> <span id="clusterMsg" class="dim"></span></p>
   <div id="clusters"></div>
+  <p><button id="moreClusters">Show more groups</button></p>
 </section>
 
 <section id="detail">
@@ -120,31 +128,57 @@
 
 <script>
 const $ = id => document.getElementById(id);
-let items = [], shown = [], cur = -1, cropping = false, crop = null, bust = 0;
+let items = [], shown = [], cur = -1, cropping = false, crop = null, bust = 0, page = 0;
+const PAGE = 120;   // cards drawn at a time: keeps the grid quick with thousands of pictures
 const FLAG_TEXT = { orientation_uncertain:'Not sure which way up', big_crop:'Large crop', strong_color_fix:'Strong colour change',
                     no_faces:'No faces: rotation not checked', rotated:'Auto-rotated' };
 const api = (url, body) => fetch(url, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {}).then(r => r.json());
 
-async function load() { items = await api('/api/items'); render(); }
+async function load() {
+  items = await api('/api/items');
+  const folders = [...new Set(items.map(i => i.folder))].sort(), sel = $('folder'), keep = sel.value;
+  sel.length = 1;
+  folders.forEach(f => { const o = document.createElement('option'); o.value = f; o.textContent = f === '.' ? '(top folder)' : f; sel.appendChild(o); });
+  sel.value = folders.includes(keep) ? keep : '';
+  render();
+}
 function matches(it, f) {
+  const folder = $('folder').value;
+  if (folder && it.folder !== folder) return false;
   if (f === 'all') return true;
   if (f === 'attention') return it.status === 'pending' && it.attention;
   return it.status === f;
+}
+function card(it, i) {
+  const d = document.createElement('div'); d.className = 'card';
+  d.innerHTML = `<img loading="lazy" decoding="async" src="/img/${it.id}/after?s=360&v=${it.rev}" alt=""><div class="meta">
+    <span class="dot ${it.status} ${it.attention ? 'attention' : ''}"></span><span class="name"></span><span>${it.year || ''}</span></div>`;
+  d.querySelector('.name').textContent = it.relpath.split('/').pop(); d.title = it.relpath;
+  d.onclick = () => open(i);
+  return d;
+}
+function pager(el, pages) {
+  el.innerHTML = '';
+  if (pages < 2) return;
+  const b = (label, to, off) => { const x = document.createElement('button'); x.textContent = label; x.disabled = off;
+    x.onclick = () => { page = to; render(); window.scrollTo(0, 0); }; el.appendChild(x); };
+  b('« First', 0, page === 0); b('‹ Previous', page - 1, page === 0);
+  const t = document.createElement('span'); t.className = 'dim';
+  t.textContent = `Page ${page + 1} of ${pages} · ${shown.length} pictures`; el.appendChild(t);
+  b('Next ›', page + 1, page >= pages - 1); b('Last »', pages - 1, page >= pages - 1);
 }
 function render() {
   const f = $('filter').value;
   shown = items.filter(it => matches(it, f));
   const c = s => items.filter(i => i.status === s).length;
   $('counts').textContent = `${c('pending')} to review · ${c('approved')} approved · ${c('original')} kept as scanned · ${c('excluded')} left out`;
-  $('grid').innerHTML = shown.length ? '' : '<p class="dim">Nothing here.</p>';
-  shown.forEach((it, i) => {
-    const d = document.createElement('div'); d.className = 'card';
-    d.innerHTML = `<img loading="lazy" src="/img/${it.id}/after?s=360&v=${bust}" alt=""><div class="meta">
-      <span class="dot ${it.status} ${it.attention ? 'attention' : ''}"></span><span class="name"></span><span>${it.year || ''}</span></div>`;
-    d.querySelector('.name').textContent = it.relpath; d.querySelector('.name').title = it.relpath;
-    d.onclick = () => open(i);
-    $('grid').appendChild(d);
-  });
+  const pages = Math.max(1, Math.ceil(shown.length / PAGE));
+  page = Math.min(Math.max(0, page), pages - 1);
+  const grid = $('grid'), frag = document.createDocumentFragment();
+  shown.slice(page * PAGE, (page + 1) * PAGE).forEach((it, k) => frag.appendChild(card(it, page * PAGE + k)));
+  grid.innerHTML = shown.length ? '' : '<p class="dim">Nothing here.</p>';
+  grid.appendChild(frag);
+  pager($('pagerTop'), pages); pager($('pagerBottom'), pages);
 }
 function open(i) {
   if (i < 0 || i >= shown.length) return;
@@ -153,8 +187,10 @@ function open(i) {
 function show() {
   const it = shown[cur]; if (!it) return closeDetail();
   const r = it.recipe;
-  $('before').src = `/img/${it.id}/before?v=${bust}`;
-  $('after').src = `/img/${it.id}/after?v=${++bust}`;
+  $('before').src = `/img/${it.id}/before?v=${it.rev}`;
+  $('after').src = `/img/${it.id}/after?v=${it.rev}`;
+  const nx = shown[cur + 1];   // fetch the next picture ahead of time so stepping through is instant
+  if (nx) { new Image().src = `/img/${nx.id}/before?v=${nx.rev}`; new Image().src = `/img/${nx.id}/after?v=${nx.rev}`; }
   $('afterLabel').textContent = it.status === 'original' ? 'Keeping the original scan' : it.status === 'approved' ? 'Approved' : it.status === 'excluded' ? 'Left out' : (it.edited ? 'Your adjustment' : 'Proposed');
   $('title').textContent = `${cur + 1} / ${shown.length} · ${it.relpath}`;
   $('flags').innerHTML = it.flags.map(f => `<span class="${['no_faces','rotated'].includes(f) ? 'info' : ''}">${FLAG_TEXT[f] || f}</span>`).join('');
@@ -165,15 +201,27 @@ function show() {
   $('yearFrom').textContent = it.year && !it.year_user ? `${it.year} (${it.year_from})` : '';
   $('flip').classList.toggle('on', !!r.flip);
 }
-async function send(body, advance) {
-  const it = shown[cur]; if (!it) return;
-  const fresh = await api('/api/item/' + it.id, body);
-  Object.assign(it, fresh);
-  if (advance) { cur < shown.length - 1 ? cur++ : null; setCropping(false); }
-  show();
+let queue = Promise.resolve();   // requests go one at a time, in the order you made them
+function send(body, advance) {
+  const it = shown[cur]; if (!it) return queue;
+  if (advance) {            // a decision: show it and move on at once, save in the background
+    it.status = body.status;
+    if (cur < shown.length - 1) cur++;
+    setCropping(false); show();
+  }
+  queue = queue.then(() => api('/api/item/' + it.id, body)).then(fresh => {
+    Object.assign(it, fresh);
+    if (shown[cur] === it) show();
+  }).catch(() => { $('title').textContent = 'Could not save: is farchive review still running?'; });
+  return queue;
 }
 const edit = body => { if (shown[cur].status !== 'pending') body.status = 'pending'; return send(body); };
-function closeDetail() { $('detail').classList.remove('open'); cur = -1; render(); }
+function closeDetail() {
+  const at = shown[cur];
+  $('detail').classList.remove('open'); cur = -1; render();
+  const i = at ? shown.indexOf(at) : -1;   // stay on the page of the picture you were looking at
+  if (i >= 0 && Math.floor(i / PAGE) !== page) { page = Math.floor(i / PAGE); render(); }
+}
 
 function setCropping(on) {
   cropping = on;
@@ -181,7 +229,7 @@ function setCropping(on) {
   $('after').style.display = on ? 'none' : 'block';
   $('cropBtn').textContent = on ? 'Done cropping' : 'Adjust crop';
   $('cropBtn').classList.toggle('on', on);
-  if (on) { const it = shown[cur]; crop = [...it.recipe.crop]; $('frame').src = `/img/${it.id}/frame?v=${++bust}`; drawCrop(); }
+  if (on) { const it = shown[cur]; crop = [...it.recipe.crop]; $('frame').src = `/img/${it.id}/frame?v=${it.rev}`; drawCrop(); }
 }
 function drawCrop() {
   const b = $('cropbox').style;
@@ -224,18 +272,21 @@ $('strength').oninput = () => $('strengthV').textContent = Math.round($('strengt
 const enh = () => edit({recipe:{enhance:{strength:+$('strength').value, color:$('color').checked, contrast:$('contrast').checked}}});
 $('strength').onchange = enh; $('color').onchange = enh; $('contrast').onchange = enh;
 $('year').onchange = () => send({year_user: $('year').value || null});
-const decide = async status => { if (cropping) await send({recipe:{crop}}); send({status}, true); };
+const decide = status => { if (cropping) send({recipe:{crop}}); send({status}, true); };
 $('approve').onclick = () => decide('approved');
 $('keep').onclick = () => decide('original');
 $('exclude').onclick = () => decide('excluded');
 $('prev').onclick = () => { if (cur > 0) { cur--; setCropping(false); show(); } };
 $('next').onclick = () => { if (cur < shown.length - 1) { cur++; setCropping(false); show(); } };
 $('close').onclick = closeDetail;
-$('filter').onchange = render;
+$('filter').onchange = () => { page = 0; render(); };
+$('folder').onchange = () => { page = 0; render(); };
 $('bulk').onclick = async () => {
-  const n = items.filter(i => i.status === 'pending' && !i.attention).length;
-  if (!n || !confirm(`Approve ${n} pictures that have no warnings without looking at each one?\nYou can still change any of them afterwards.`)) return;
-  await api('/api/bulk', {}); load();
+  const folder = $('folder').value;
+  const n = items.filter(i => i.status === 'pending' && !i.attention && (!folder || i.folder === folder)).length;
+  const where = folder ? `in "${folder}" ` : 'in ALL folders ';
+  if (!n || !confirm(`Approve ${n} pictures ${where}that have no warnings without looking at each one?\nYou can still change any of them afterwards.`)) return;
+  await api('/api/bulk', {folder}); load();
 };
 document.addEventListener('keydown', e => {
   if (!$('detail').classList.contains('open') || ['INPUT','SELECT'].includes(e.target.tagName) && e.target.type !== 'range') return;
@@ -248,11 +299,14 @@ document.addEventListener('keydown', e => {
 // ---- people
 function tab(people) {
   $('grid').style.display = people ? 'none' : 'grid'; $('people').style.display = people ? 'block' : 'none';
+  ['pagerTop', 'pagerBottom', 'folder', 'filter', 'bulk'].forEach(id => $(id).style.display = people ? 'none' : '');
   $('tabPeople').classList.toggle('on', people); $('tabPhotos').classList.toggle('on', !people);
   people ? loadPeople() : load();
 }
 $('tabPhotos').onclick = () => tab(false); $('tabPeople').onclick = () => tab(true);
+let clusterLimit = 40;
 async function loadPeople() {
+  const y = window.scrollY;
   const data = await api('/api/people');
   const names = Object.keys(data.people).sort();
   $('persons').innerHTML = names.length ? '<table><tr><th>Name</th><th>Born</th></tr></table>' : '';
@@ -265,7 +319,11 @@ async function loadPeople() {
     $('persons').querySelector('table').appendChild(tr);
   });
   $('clusters').innerHTML = data.clusters.length ? '' : '<p class="dim">No faces yet. Run <code>farchive faces</code> first.</p>';
-  data.clusters.forEach(c => {
+  const groups = data.clusters.filter(c => c.count > 1 || c.name || $('singles').checked);
+  const single = data.clusters.filter(c => c.count === 1 && !c.name).length;
+  $('clusterMsg').textContent = `${groups.length} groups` + (single && !$('singles').checked ? ` · ${single} single faces hidden` : '');
+  $('moreClusters').style.display = groups.length > clusterLimit ? '' : 'none';
+  groups.slice(0, clusterLimit).forEach(c => {
     const d = document.createElement('div'); d.className = 'cluster';
     d.innerHTML = `<div class="row"><input placeholder="Who is this?" list="names"><button>Save</button>
       <span class="dim">${c.count} face${c.count > 1 ? 's' : ''}${c.ages ? ` · looks ${c.ages[0]}–${c.ages[1]}` : ''}</span><span class="sug"></span></div><div class="faces"></div>`;
@@ -278,7 +336,7 @@ async function loadPeople() {
       b.onclick = () => { inp.value = c.suggestion; save(); }; d.querySelector('.sug').appendChild(b);
     }
     c.faces.forEach(f => {
-      const im = document.createElement('img'); im.src = '/face/' + f.id; im.alt = ''; im.title = 'Click to remove from this group';
+      const im = document.createElement('img'); im.loading = 'lazy'; im.src = '/face/' + f.id; im.alt = ''; im.title = 'Click to remove from this group';
       im.onclick = async () => { await api(`/api/face/${f.id}/split`, {}); loadPeople(); };
       d.querySelector('.faces').appendChild(im);
     });
@@ -286,7 +344,10 @@ async function loadPeople() {
   });
   let dl = $('names'); if (!dl) { dl = document.createElement('datalist'); dl.id = 'names'; document.body.appendChild(dl); }
   dl.innerHTML = ''; names.forEach(n => { const o = document.createElement('option'); o.value = n; dl.appendChild(o); });
+  window.scrollTo(0, y);   // keep your place after naming a group
 }
+$('singles').onchange = loadPeople;
+$('moreClusters').onclick = () => { clusterLimit += 40; loadPeople(); };
 $('redate').onclick = async () => { const r = await api('/api/dates', {}); $('redateMsg').textContent = `Updated ${r.changed} pictures.`; };
 load();
 </script>
