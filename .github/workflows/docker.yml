@@ -1,0 +1,37 @@
+name: Docker image
+
+on:
+  push:
+    branches: [main, docker-launcher]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        run: docker build -t ghcr.io/gvaughan-web/familyalbum:latest .
+
+      - name: Smoke test
+        run: |
+          docker run --rm ghcr.io/gvaughan-web/familyalbum:latest --help
+          docker run --rm --entrypoint python ghcr.io/gvaughan-web/familyalbum:latest -c "import cv2, uniface, flask, family_archive; print('imports ok')"
+          docker run --rm --entrypoint sh ghcr.io/gvaughan-web/familyalbum:latest -c "ffmpeg -version | head -1 && exiftool -ver"
+          mkdir -p /tmp/scans /tmp/project
+          docker run --rm --entrypoint python ghcr.io/gvaughan-web/familyalbum:latest -c "import numpy as np, cv2; cv2.imwrite('/tmp/x.jpg', np.full((300,400,3),128,np.uint8))"
+          docker run --rm -v /tmp/scans:/scans:ro -v /tmp/project:/project ghcr.io/gvaughan-web/familyalbum:latest status
+
+      - name: Publish
+        run: docker push ghcr.io/gvaughan-web/familyalbum:latest
