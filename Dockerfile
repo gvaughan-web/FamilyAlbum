@@ -1,6 +1,10 @@
 # Family Archive in a container: Python, OpenCV, the face models' runtime, ffmpeg and exiftool.
 FROM python:3.12-slim-bookworm
 
+LABEL org.opencontainers.image.source="https://github.com/gvaughan-web/FamilyAlbum" \
+      org.opencontainers.image.description="Family Album: non-destructive clean-up of scanned family photos" \
+      org.opencontainers.image.licenses="MIT"
+
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ffmpeg libimage-exiftool-perl libgl1 libglib2.0-0 \
  && rm -rf /var/lib/apt/lists/*
