@@ -39,6 +39,14 @@
   #cropbox i { position:absolute; width:18px; height:18px; background:#fff; border-radius:50%; }
   #cropbox i[data-h=tl]{left:-10px;top:-10px;cursor:nwse-resize} #cropbox i[data-h=tr]{right:-10px;top:-10px;cursor:nesw-resize}
   #cropbox i[data-h=bl]{left:-10px;bottom:-10px;cursor:nesw-resize} #cropbox i[data-h=br]{right:-10px;bottom:-10px;cursor:nwse-resize}
+  #splitwrap { position:relative; display:inline-block; max-width:100%; max-height:100%; line-height:0; }
+  #splitwrap img { max-height:calc(100vh - 310px); }
+  #splitlayer { position:absolute; inset:0; display:none; cursor:crosshair; touch-action:none; }
+  #splitlayer .sbox { position:absolute; border:2px solid #7fe3a0; background:#7fe3a033; }
+  #splitlayer .sbox b { position:absolute; left:4px; top:4px; background:#0b0c0e; color:#fff; font:600 12px/18px system-ui; padding:0 6px; border-radius:9px; }
+  #splitlayer .sbox i { position:absolute; right:-10px; top:-10px; width:22px; height:22px; border-radius:50%; background:var(--bad); color:#fff;
+                        font:700 14px/22px system-ui; text-align:center; cursor:pointer; font-style:normal; }
+  #splitbar { flex:none; display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center; padding:8px 10px; }
   #controls { background:var(--panel); border-top:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; }
   #controls label { display:flex; gap:7px; align-items:center; font-size:13px; }
   input[type=range] { padding:0; width:130px; } input[type=number] { width:86px; }
@@ -144,6 +152,14 @@
     <div id="videos"></div>
     </div></div>
 
+  <div class="step"><span class="num">★</span><div class="body">
+    <h3>Learning from your corrections</h3>
+    <p class="dim">When you adjust a proposal and approve it, the difference is kept. Your usual enhancement strength and crop tightness are applied to new proposals, and to unreviewed pictures the next time you press Analyse.</p>
+    <p id="learned" class="stat"></p>
+    <p class="dim">The detection rules themselves only improve when the program is updated. A correction report gathers the proposals you had to change, your notes, and small copies of those pictures into one zip for that purpose. It stays on this computer unless you send it.</p>
+    <p id="reportMsg" class="dim"></p>
+    </div><div class="act"><button id="relearn">Update now</button><button id="report">Save correction report</button></div></div>
+
   <p class="dim" id="about"></p>
 </section>
 
@@ -165,7 +181,12 @@
 
 <section id="detail">
   <div id="views">
-    <div class="view"><span class="label">Original scan</span><img id="before" alt="Original scan"></div>
+    <div class="view"><span class="label" id="beforeLabel">Original scan</span>
+      <div id="splitwrap"><img id="before" alt="Original scan" draggable="false"><div id="splitlayer"></div></div>
+      <div id="splitbar" style="display:none"><span id="splitMsg"></span>
+        <button id="splitSave" class="ok">Save split</button><button id="splitAuto">Find automatically</button>
+        <button id="splitClear">Clear boxes</button><button id="splitCancel">Cancel</button></div>
+    </div>
     <div class="view"><span class="label" id="afterLabel">Proposed</span>
       <img id="after" alt="Result">
       <div id="cropwrap"><img id="frame" alt="Uncropped picture" draggable="false">
@@ -191,6 +212,10 @@
     <label>Year <input type="number" id="year" min="1820" max="2100" placeholder="unknown"></label>
     <span id="yearFrom" class="dim"></span>
     <button id="reset" title="Back to the automatic proposal">Reset</button>
+    <button id="rerun" title="Run the automatic crop, rotation check and enhancement on this picture again">Re-run auto</button>
+    <button id="splitBtn" title="This scan holds several pictures: mark each one">Split into pictures</button>
+    <button id="openPage" title="Go to the album page this picture was cut from" style="display:none">Open its page</button>
+    <label>Note <input id="note" size="22" placeholder="what was wrong? (for tuning)" maxlength="500"></label>
     <span class="spacer"></span>
     <button id="exclude" title="Leave out of the library (X)">Leave out</button>
     <button id="keep" title="Use the scan exactly as it is (O)">Keep original</button>
@@ -271,7 +296,11 @@ function show() {
   $('angle').value = r.angle; $('angleV').textContent = (+r.angle).toFixed(1) + '°';
   $('strength').value = r.enhance.strength; $('strengthV').textContent = Math.round(r.enhance.strength * 100) + '%';
   $('color').checked = r.enhance.color; $('contrast').checked = r.enhance.contrast;
-  $('caption').value = it.caption || '';
+  $('caption').value = it.caption || ''; $('note').value = it.note || '';
+  $('splitBtn').style.display = it.kind === 'part' ? 'none' : '';
+  $('splitBtn').textContent = it.kind === 'page' ? 'Change the split' : 'Split into pictures';
+  $('openPage').style.display = it.kind === 'part' ? '' : 'none';
+  $('beforeLabel').textContent = it.kind === 'part' ? 'Cut from the album page' : it.kind === 'page' ? 'Album page' : 'Original scan';
   $('year').value = it.year_user || ''; $('year').placeholder = it.year || 'unknown';
   $('yearFrom').textContent = it.year && !it.year_user ? `${it.year} (${it.year_from})` : '';
   $('flip').classList.toggle('on', !!r.flip);
@@ -292,6 +321,7 @@ function send(body, advance) {
 }
 const edit = body => { if (shown[cur].status !== 'pending') body.status = 'pending'; return send(body); };
 function closeDetail() {
+  if (splitting) setSplitting(false);
   const at = shown[cur];
   $('detail').classList.remove('open'); cur = -1; render();
   const i = at ? shown.indexOf(at) : -1;   // stay on the page of the picture you were looking at
@@ -348,12 +378,74 @@ const enh = () => edit({recipe:{enhance:{strength:+$('strength').value, color:$(
 $('strength').onchange = enh; $('color').onchange = enh; $('contrast').onchange = enh;
 $('year').onchange = () => send({year_user: $('year').value || null});
 $('caption').onchange = () => send({caption: $('caption').value});
+$('note').onchange = () => send({note: $('note').value});
+$('rerun').onclick = () => { setCropping(false); $('title').textContent = 'Re-running the automatic processing...'; send({op:'reanalyse'}); };
+
+// ---- splitting a scan into several pictures by hand
+let splitting = false, sboxes = [], sdraw = null;
+function drawSplit() {
+  const layer = $('splitlayer'); layer.innerHTML = '';
+  sboxes.forEach((b, k) => {
+    const d = document.createElement('div'); d.className = 'sbox';
+    d.style.left = b[0] * 100 + '%'; d.style.top = b[1] * 100 + '%'; d.style.width = (b[2] - b[0]) * 100 + '%'; d.style.height = (b[3] - b[1]) * 100 + '%';
+    d.innerHTML = `<b>${k + 1}</b><i title="Remove this box">×</i>`;
+    d.querySelector('i').onpointerdown = e => { e.stopPropagation(); sboxes.splice(k, 1); drawSplit(); };
+    layer.appendChild(d);
+  });
+  $('splitMsg').textContent = sboxes.length ? `${sboxes.length} picture${sboxes.length > 1 ? 's' : ''} marked. Drag to add another.` : 'Drag a box around each picture.';
+  $('splitSave').textContent = sboxes.length ? `Save split (${sboxes.length})` : 'Save as one picture';
+}
+async function setSplitting(on) {
+  splitting = on;
+  $('splitlayer').style.display = on ? 'block' : 'none'; $('splitbar').style.display = on ? 'flex' : 'none';
+  if (on) { setCropping(false); const it = shown[cur]; sboxes = await api(`/api/item/${it.id}/parts`); drawSplit(); }
+}
+$('splitBtn').onclick = () => setSplitting(!splitting);
+$('splitCancel').onclick = () => setSplitting(false);
+$('splitClear').onclick = () => { sboxes = []; drawSplit(); };
+const layer = $('splitlayer');
+layer.addEventListener('pointerdown', e => {
+  if (e.target !== layer) return;
+  const r = layer.getBoundingClientRect(); layer.setPointerCapture(e.pointerId);
+  sdraw = { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, k: sboxes.length };
+  sboxes.push([sdraw.x, sdraw.y, sdraw.x, sdraw.y]); drawSplit();
+});
+layer.addEventListener('pointermove', e => {
+  if (!sdraw) return;
+  const r = layer.getBoundingClientRect(), cl = v => Math.min(1, Math.max(0, v));
+  const x = cl((e.clientX - r.left) / r.width), y = cl((e.clientY - r.top) / r.height);
+  sboxes[sdraw.k] = [Math.min(sdraw.x, x), Math.min(sdraw.y, y), Math.max(sdraw.x, x), Math.max(sdraw.y, y)]; drawSplit();
+});
+layer.addEventListener('pointerup', () => {
+  if (!sdraw) return;
+  const b = sboxes[sdraw.k]; if (b && (b[2] - b[0] < 0.03 || b[3] - b[1] < 0.03)) sboxes.splice(sdraw.k, 1);   // a stray click
+  sdraw = null; drawSplit();
+});
+async function saveSplit(body) {
+  const it = shown[cur];
+  $('splitMsg').textContent = 'Working: cutting out the pictures and proposing fixes...';
+  const r = await fetch(`/api/item/${it.id}/split`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const j = await r.json();
+  if (j.error) { $('splitMsg').textContent = j.error; return; }
+  await setSplitting(false);
+  items = await api('/api/items');
+  $('filter').value = 'all'; render();
+  const first = shown.findIndex(x => x.src === it.relpath);          // jump to the first picture just made
+  const self = shown.findIndex(x => x.id === it.id);
+  cur = first >= 0 ? first : self; show();
+}
+$('splitSave').onclick = () => saveSplit({boxes: sboxes});
+$('splitAuto').onclick = () => saveSplit({auto: true});
+$('openPage').onclick = () => {
+  const it = shown[cur]; $('filter').value = 'all'; $('folder').value = ''; render();
+  const i = shown.findIndex(x => x.relpath === it.src); if (i >= 0) { cur = i; setCropping(false); show(); }
+};
 const decide = status => { if (cropping) send({recipe:{crop}}); send({status}, true); };
 $('approve').onclick = () => decide('approved');
 $('keep').onclick = () => decide('original');
 $('exclude').onclick = () => decide('excluded');
-$('prev').onclick = () => { if (cur > 0) { cur--; setCropping(false); show(); } };
-$('next').onclick = () => { if (cur < shown.length - 1) { cur++; setCropping(false); show(); } };
+$('prev').onclick = () => { if (cur > 0) { cur--; setCropping(false); if (splitting) setSplitting(false); show(); } };
+$('next').onclick = () => { if (cur < shown.length - 1) { cur++; setCropping(false); if (splitting) setSplitting(false); show(); } };
 $('close').onclick = closeDetail;
 $('filter').onchange = () => { page = 0; render(); };
 $('folder').onchange = () => { page = 0; render(); };
@@ -426,6 +518,7 @@ async function refresh() {
   fill('optMusic', st.music, 'None'); fill('optPerson', st.people, st.people.length ? null : 'Name people first');
   $('videos').innerHTML = '';
   st.videos.forEach(v => { const a = document.createElement('a'); a.href = '/library/' + encodeURIComponent(v); a.target = '_blank'; a.textContent = '▶ ' + v; $('videos').appendChild(a); });
+  $('learned').textContent = st.learned;
   $('about').textContent = `Family Album ${st.version} · video encoder ${st.tools.ffmpeg ? 'ready' : 'missing'} · photo tagging ${st.tools.exiftool ? 'ready' : 'missing'}`;
   showJob(st.job);
   const state = st.job ? st.job.state : '';
@@ -446,6 +539,12 @@ $('runExport').onclick = () => run('export', {format: $('optFormat').value});
 $('runVideo').onclick = () => run('video', {title: $('optTitle').value, music: $('optMusic').value});
 $('runPerson').onclick = () => { if ($('optPerson').value) run('video', {person: $('optPerson').value, music: $('optMusic').value}); };
 $('actStop').onclick = async () => { await api('/api/job/stop', {}); refresh(); };
+$('relearn').onclick = async () => { const r = await api('/api/learn', {}); $('learned').textContent = r.text; };
+$('report').onclick = async () => {
+  $('reportMsg').textContent = 'Gathering...';
+  const r = await api('/api/feedback', {});
+  $('reportMsg').innerHTML = `Saved ${r.cases} cases as <b>${r.file}</b> in the <b>feedback</b> folder of your results folder. <a href="${r.link}" style="color:var(--accent)">Download</a>`;
+};
 
 let clusterLimit = 40;
 async function loadPeople() {

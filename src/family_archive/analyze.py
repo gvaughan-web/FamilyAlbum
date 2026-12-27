@@ -8,6 +8,7 @@ import cv2
 
 from .imaging import (color_shift, apply_geometry, detect_crop, icc_profile, load_image, recipe_rotate,
                       write_proxy)
+from .learning import apply_prefs, learn
 from .pages import caption_year, extract_region, looks_patterned, split_page
 from .project import Project, blank_recipe, item_id
 
@@ -29,8 +30,10 @@ def year_from_path(relpath: str) -> int | None:
     return None
 
 
-def propose(proxy_img, engine=None, known: tuple[int, list[str]] | None = None) -> tuple[dict, list[str]]:
-    """known = (rotation, flags) from an earlier analysis: reuse them and skip the slow face check."""
+def propose(proxy_img, engine=None, known: tuple[int, list[str]] | None = None,
+            prefs: dict | None = None) -> tuple[dict, list[str]]:
+    """known = (rotation, flags) from an earlier analysis: reuse them and skip the slow face check.
+    prefs = what was learned from your corrections (see learning.py)."""
     recipe = blank_recipe()
     angle, crop, flags = detect_crop(proxy_img)
     recipe["angle"], recipe["crop"] = angle, crop
@@ -53,7 +56,7 @@ def propose(proxy_img, engine=None, known: tuple[int, list[str]] | None = None) 
         flags.append("no_faces")
     if color_shift(apply_geometry(proxy_img, recipe)) > 0.45:
         flags.append("strong_color_fix")
-    return recipe, flags
+    return apply_prefs(recipe, prefs), flags
 
 
 def _face_boxes(engine):
@@ -68,13 +71,19 @@ def _face_boxes(engine):
     return find
 
 
-def _store_page(proj: Project, rel: str, iid: str, sig: list, img, parts: list[dict], engine,
-                prof, dims: tuple[int, int, int], force: bool) -> int:
-    """Record an album page and one item per picture on it. Returns how many pictures were (re)proposed."""
+def store_page(proj: Project, rel: str, iid: str, sig: list, img, parts: list[dict], engine,
+               prof, dims: tuple[int, int, int], force: bool, prefs: dict | None = None,
+               manual: bool = False) -> int:
+    """Record an album page and one item per picture on it. Returns how many pictures were (re)proposed.
+
+    manual: the split was drawn by hand; it replaces any earlier pictures and is never redone automatically.
+    """
     w, h, bits = dims
     page = {"id": iid, "relpath": rel, "status": "excluded", "sig": sig, "w": w, "h": h, "bits": bits,
             "kind": "page", "parts": len(parts), "proposed": blank_recipe(), "recipe": blank_recipe(),
             "flags": ["album_page"], "year_hint": year_from_path(rel), "av": ANALYSIS_VERSION}
+    if manual:
+        page["manual_split"] = True
     proj.put(page)
     done = 0
     for n, part in enumerate(parts, 1):
@@ -86,20 +95,22 @@ def _store_page(proj: Project, rel: str, iid: str, sig: list, img, parts: list[d
             continue                                              # you already worked on this one: leave it
         patch = extract_region(img, part["region"])
         pw, ph, _ = write_proxy(patch, proj.proxy_path(sid), prof)
-        recipe, flags = propose(load_image(proj.proxy_path(sid)), engine)
-        year = caption_year(part["caption"])
-        proj.put({"id": sid, "relpath": srel, "status": "pending", "sig": sig, "w": pw, "h": ph, "bits": bits,
-                  "kind": "part", "src": rel, "region": part["region"], "caption": part["caption"],
-                  "proposed": recipe, "recipe": recipe, "flags": flags,
-                  "year_hint": year or year_from_path(rel), "year_from": "caption" if year else None,
-                  "av": ANALYSIS_VERSION})
+        recipe, flags = propose(load_image(proj.proxy_path(sid)), engine, prefs=prefs)
+        year = caption_year(part.get("caption", ""))
+        item = {"id": sid, "relpath": srel, "status": "pending", "sig": sig, "w": pw, "h": ph, "bits": bits,
+                "kind": "part", "src": rel, "region": part["region"], "caption": part.get("caption", ""),
+                "proposed": recipe, "recipe": recipe, "flags": flags,
+                "year_hint": year or year_from_path(rel), "year_from": "caption" if year else None,
+                "av": ANALYSIS_VERSION, "pv": (prefs or {}).get("rev")}
+        item.update(part.get("keep") or {})
+        proj.put(item)
         done += 1
     n = len(parts) + 1                                            # pictures from an earlier, different split
     while True:
         stale = proj.get(item_id(f"{rel}#{n}"))
         if not stale:
             break
-        if stale["status"] == "pending" and stale["recipe"] == stale["proposed"]:
+        if force or (stale["status"] == "pending" and stale["recipe"] == stale["proposed"]):
             proj.delete(stale["id"])
         n += 1
     return done
@@ -115,6 +126,7 @@ def analyze(proj: Project, use_faces: bool = True, force: bool = False, progress
         from .faces import FaceEngine
         engine = FaceEngine(recognise=False)
     counts = {"new": 0, "skipped": 0, "failed": 0, "improved": 0, "pages": 0}
+    prefs = learn(proj)                 # what your corrections so far say about your preferences
 
     def try_split(path, img=None):
         """Returns (full image, pictures found) when this scan is an album page, else (img, None)."""
@@ -134,19 +146,29 @@ def analyze(proj: Project, use_faces: bool = True, force: bool = False, progress
         if old and old.get("sig") == sig and not force:
             untouched = old["status"] == "pending" and old["recipe"] == old["proposed"]
             is_page = old.get("kind") == "page"
-            if old.get("av", 1) < ANALYSIS_VERSION and (untouched or is_page) and proj.proxy_path(iid).exists():
+            stale_prefs = untouched and not is_page and old.get("pv") != prefs["rev"] and (
+                prefs.get("enhance") or prefs.get("crop_inset") or old.get("pv"))
+            if old.get("manual_split"):
+                counts["skipped"] += 1                              # you split this page by hand: leave it
+            elif old.get("av", 1) >= ANALYSIS_VERSION and stale_prefs and proj.proxy_path(iid).exists():
+                recipe, flags = propose(load_image(proj.proxy_path(iid)), prefs=prefs,
+                                        known=(int(old["proposed"].get("rot", 0)), old.get("flags", [])))
+                old.update(proposed=recipe, recipe=recipe, flags=flags, pv=prefs["rev"])
+                counts["improved"] += 1
+            elif old.get("av", 1) < ANALYSIS_VERSION and (untouched or is_page) and proj.proxy_path(iid).exists():
                 try:
                     proxy_img = load_image(proj.proxy_path(iid))
                     img, parts = try_split(path)
                     if parts:
-                        counts["improved"] += _store_page(proj, rel, iid, sig, img, parts, engine, icc_profile(path),
-                                                          (old.get("w"), old.get("h"), old.get("bits")), force)
+                        counts["improved"] += store_page(proj, rel, iid, sig, img, parts, engine, icc_profile(path),
+                                                         (old.get("w"), old.get("h"), old.get("bits")), force, prefs)
                         counts["pages"] += 1
                         progress(f"analysed {n}/{len(files)}")
                         continue
                     if not is_page:
-                        recipe, flags = propose(proxy_img, known=(int(old["proposed"].get("rot", 0)), old.get("flags", [])))
-                        old.update(proposed=recipe, recipe=recipe, flags=flags)
+                        recipe, flags = propose(proxy_img, prefs=prefs,
+                                                known=(int(old["proposed"].get("rot", 0)), old.get("flags", [])))
+                        old.update(proposed=recipe, recipe=recipe, flags=flags, pv=prefs["rev"])
                         counts["improved"] += 1
                 except Exception as e:
                     progress(f"! {rel}: {e}")
@@ -164,19 +186,19 @@ def analyze(proj: Project, use_faces: bool = True, force: bool = False, progress
             reviewed = bool(old) and old["status"] in ("approved", "original") and not force
             parts = None if reviewed else try_split(path, img)[1]
             if parts:
-                counts["new"] += _store_page(proj, rel, iid, sig, img, parts, engine, prof, (w, h, bits), force)
+                counts["new"] += store_page(proj, rel, iid, sig, img, parts, engine, prof, (w, h, bits), force, prefs)
                 counts["pages"] += 1
                 progress(f"analysed {n}/{len(files)}")
                 continue
             del img
-            recipe, flags = propose(proxy_img, engine)
+            recipe, flags = propose(proxy_img, engine, prefs=prefs)
         except Exception as e:
             progress(f"! {rel}: {e}")
             counts["failed"] += 1
             continue
         item = {"id": iid, "relpath": rel, "status": "pending", "sig": sig,
                 "w": w, "h": h, "bits": bits, "proposed": recipe, "recipe": recipe,
-                "flags": flags, "year_hint": year_from_path(rel), "av": ANALYSIS_VERSION}
+                "flags": flags, "year_hint": year_from_path(rel), "av": ANALYSIS_VERSION, "pv": prefs["rev"]}
         if old and old["status"] != "pending" and not force:
             # the file changed on disk but you already reviewed it: keep your decision
             item.update(status=old["status"], recipe=old["recipe"], year_user=old.get("year_user"))

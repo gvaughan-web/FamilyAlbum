@@ -13,13 +13,15 @@ import cv2
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory, Response
 
 from .dates import estimate_years
-from .analyze import ANALYSIS_VERSION
+from .analyze import ANALYSIS_VERSION, _face_boxes, propose, store_page
 from .faces import SPLIT, clusters_view
+from .imaging import icc_profile
 from .jobs import Jobs, log
-from .pages import caption_year
+from .learning import correction_report, describe, learn
+from .pages import caption_year, split_page
 from .imaging import apply_geometry, apply_recipe, load_image, recipe_flip, recipe_rotate, resize_max
 from . import __version__
-from .project import ATTENTION, STATUSES, Project, final_year
+from .project import ATTENTION, STATUSES, Project, final_year, item_id
 
 STATIC = Path(__file__).parent / "static"
 
@@ -50,6 +52,7 @@ def _public(it: dict) -> dict:
             "edited": it["recipe"] != it["proposed"],
             "year": year, "year_from": src, "year_user": it.get("year_user"),
             "caption": it.get("caption") or "", "kind": it.get("kind") or "", "parts": it.get("parts"),
+            "note": it.get("note") or "", "src": it.get("src") or "", "manual_split": bool(it.get("manual_split")),
             "w": it.get("w"), "h": it.get("h"), "bits": it.get("bits")}
 
 
@@ -84,6 +87,7 @@ def create_app(proj: Project) -> Flask:
             "attention": sum(1 for i in items if i["status"] == "pending" and ATTENTION & set(i.get("flags", []))),
             "recheck": sum(1 for i in items if i.get("av", 1) < ANALYSIS_VERSION and i["status"] == "pending"
                            and i["recipe"] == i["proposed"]),
+            "learned": describe(proj.get_meta("prefs")),
             "faces": faces, "faces_named": named, "people": sorted(proj.people()),
             "exported": exported, "videos": videos, "music": music,
             "tools": {"ffmpeg": bool(shutil.which("ffmpeg")), "exiftool": bool(shutil.which("exiftool"))},
@@ -110,6 +114,28 @@ def create_app(proj: Project) -> Flask:
     @app.get("/library/<path:rel>")
     def library(rel):
         return send_from_directory(proj.output, rel, conditional=True)
+
+    engine_box: dict = {}
+
+    def face_engine():
+        """Face detector for single-picture re-runs, loaded the first time it is needed."""
+        if "e" not in engine_box:
+            try:
+                from .faces import FaceEngine
+                engine_box["e"] = FaceEngine(recognise=False)
+            except BaseException as e:                      # no models / no network: carry on without
+                log("app", f"Face check unavailable: {e}")
+                engine_box["e"] = None
+        return engine_box["e"]
+
+    def part_items(rel: str) -> list[dict]:
+        out, n = [], 1
+        while True:
+            p = proj.get(item_id(f"{rel}#{n}"))
+            if not p:
+                return out
+            out.append(p)
+            n += 1
 
     def item_or_404(iid: str) -> dict:
         it = proj.get(iid)
@@ -138,6 +164,16 @@ def create_app(proj: Project) -> Flask:
             it["recipe"] = recipe_flip(it["recipe"])
         elif op == "reset":
             it["recipe"] = json.loads(json.dumps(it["proposed"]))
+        elif op == "reanalyse":
+            # run the automatic crop, rotation check and enhancement on this one picture again
+            recipe, flags = propose(load_image(proj.proxy_path(iid)), face_engine(), prefs=proj.get_meta("prefs"))
+            keep = [f for f in it.get("flags", []) if f == "album_page"]
+            it.update(proposed=recipe, recipe=json.loads(json.dumps(recipe)), flags=keep + flags, av=ANALYSIS_VERSION)
+            if it.get("kind") != "page":
+                it["status"] = "pending"
+            log("review", f"re-ran automatic processing on {it['relpath']}")
+        if "note" in body:
+            it["note"] = " ".join(str(body["note"]).split())[:500]
         if "recipe" in body:
             r, new = it["recipe"], body["recipe"]
             if "angle" in new:
@@ -164,6 +200,91 @@ def create_app(proj: Project) -> Flask:
             it["year_user"] = int(y) if y and 1820 <= int(y) <= 2100 else None
         proj.put(it)
         return jsonify(_public(it))
+
+    @app.get("/api/item/<iid>/parts")
+    def parts(iid):
+        """Where this scan's pictures sit on it, as fractions of the scan (for the split editor)."""
+        it = item_or_404(iid)
+        w, h = it.get("w") or 1, it.get("h") or 1
+        boxes = []
+        for p in part_items(it["relpath"]):
+            cx, cy, rw, rh, _ = p["region"]
+            boxes.append([max(0, (cx - rw / 2) / w), max(0, (cy - rh / 2) / h),
+                          min(1, (cx + rw / 2) / w), min(1, (cy + rh / 2) / h)])
+        return jsonify(boxes)
+
+    @app.post("/api/item/<iid>/split")
+    def split_scan(iid):
+        """Split a scan into pictures: by hand (boxes drawn in the review screen) or automatically again."""
+        it = item_or_404(iid)
+        if it.get("kind") == "part":
+            return jsonify({"error": "This is already one picture from a page. Open its page to change the split."}), 400
+        if jobs.running():
+            return jsonify({"error": "Wait for the running task to finish, then try again."}), 409
+        body = request.get_json(force=True) or {}
+        path = proj.source / it["relpath"]
+        try:
+            img = load_image(path)
+        except Exception as e:
+            return jsonify({"error": f"Could not read the scan: {e}"}), 400
+        H, W = img.shape[:2]
+        old = part_items(it["relpath"])
+        if body.get("auto"):
+            found = split_page(img, _face_boxes(face_engine()))
+            if not found:
+                return jsonify({"error": "No separate pictures found automatically. Draw the boxes by hand."}), 400
+            new, manual = found, False
+        else:
+            new = []
+            for b in body.get("boxes", []):
+                x0, y0, x1, y1 = [max(0.0, min(1.0, float(v))) for v in b]
+                x0, x1, y0, y1 = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
+                if (x1 - x0) * W < 40 or (y1 - y0) * H < 40:
+                    continue
+                part = {"region": [round((x0 + x1) / 2 * W, 1), round((y0 + y1) / 2 * H, 1),
+                                   round((x1 - x0) * W, 1), round((y1 - y0) * H, 1), 0.0], "caption": ""}
+                best, best_iou = None, 0.5              # the same picture as before keeps its caption, year and note
+                for p in old:
+                    cx, cy, rw, rh, _ = p["region"]
+                    ix = max(0, min(x1 * W, cx + rw / 2) - max(x0 * W, cx - rw / 2))
+                    iy = max(0, min(y1 * H, cy + rh / 2) - max(y0 * H, cy - rh / 2))
+                    iou = ix * iy / ((x1 - x0) * W * (y1 - y0) * H + rw * rh - ix * iy + 1)
+                    if iou > best_iou:
+                        best, best_iou = p, iou
+                if best:
+                    part["caption"] = best.get("caption") or ""
+                    part["keep"] = {k: best[k] for k in ("year_user", "note", "caption_edited") if best.get(k)}
+                new.append(part)
+            new.sort(key=lambda p: (round(p["region"][1] / (0.12 * H)), p["region"][0]))
+            manual = True
+        if not new:                                     # no boxes: it is one picture after all
+            for p in old:
+                proj.delete(p["id"])
+            for k in ("kind", "parts", "manual_split"):
+                it.pop(k, None)
+            it["flags"] = [f for f in it.get("flags", []) if f != "album_page"]
+            it["status"] = "pending"
+            proj.put(it)
+            log("review", f"{it['relpath']} is one picture again")
+            return jsonify({"pictures": 0})
+        n = store_page(proj, it["relpath"], iid, it.get("sig"), img, new, face_engine(), icc_profile(path),
+                       (W, H, it.get("bits")), force=True, prefs=proj.get_meta("prefs"), manual=manual)
+        log("review", f"{it['relpath']} split {'by hand' if manual else 'automatically'} into {n} pictures")
+        return jsonify({"pictures": n})
+
+    @app.post("/api/learn")
+    def relearn():
+        return jsonify({"text": describe(learn(proj))})
+
+    @app.post("/api/feedback")
+    def feedback():
+        out, n = correction_report(proj)
+        log("app", f"correction report with {n} cases saved to {out}")
+        return jsonify({"cases": n, "file": out.name, "folder": "feedback", "link": f"/feedback/{out.name}"})
+
+    @app.get("/feedback/<name>")
+    def feedback_file(name):
+        return send_from_directory(proj.root / "feedback", name, as_attachment=True)
 
     @app.post("/api/bulk")
     def bulk():

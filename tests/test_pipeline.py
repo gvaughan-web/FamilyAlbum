@@ -194,3 +194,38 @@ def test_album_page_items_and_export(tmp_path):
     assert sorted(p.name for p in (proj.output / "1950s" / "1955").iterdir()) == [
         "1955_page1_01.jpg", "1955_page1_02.jpg", "1955_page1_03.jpg"]
     assert analyze(proj, use_faces=False, progress=lambda *_: None)["skipped"] == 1   # nothing redone
+
+
+def test_learning_from_corrections(tmp_path):
+    from family_archive.learning import apply_prefs, correction_report, describe, learn
+    src = tmp_path / "scans"
+    src.mkdir()
+    for k in range(8):
+        cv2.imwrite(str(src / f"s{k}.jpg"), _scan(tilt=0.0))
+    proj = Project.create(tmp_path / "proj", src)
+    analyze(proj, use_faces=False, progress=lambda *_: None)
+    items = proj.items()
+    assert "enhance" not in learn(proj)                       # nothing approved yet
+    for it in items[:6]:                                      # six times: weaker enhancement, crop 1% tighter
+        it["recipe"] = {**it["recipe"], "enhance": {"strength": 0.5, "color": True, "contrast": False}}
+        c = it["proposed"]["crop"]
+        it["recipe"]["crop"] = [c[0] + 0.01, c[1] + 0.01, c[2] - 0.01, c[3] - 0.01]
+        it["status"] = "approved"
+        it["note"] = "too strong"
+        proj.put(it)
+    prefs = learn(proj)
+    assert prefs["enhance"] == {"strength": 0.5, "color": True, "contrast": False}
+    assert abs(prefs["crop_inset"] - 0.01) < 0.001
+    assert "50%" in describe(prefs) and "tighter" in describe(prefs)
+    before = proj.items()[7]
+    assert before["status"] == "pending" and before["recipe"]["enhance"]["strength"] == 0.8
+    c = analyze(proj, use_faces=False, progress=lambda *_: None)     # unreviewed pictures pick the preferences up
+    after = proj.items()[7]
+    assert c["improved"] == 2 and after["recipe"]["enhance"]["strength"] == 0.5
+    assert abs(after["recipe"]["crop"][0] - (before["recipe"]["crop"][0] + 0.01)) < 0.001
+    assert proj.items()[0]["status"] == "approved"                   # your decisions are untouched
+    assert apply_prefs(blank_recipe(), prefs)["crop"] == [0.0, 0.0, 1.0, 1.0]   # nothing cropped, nothing trimmed
+    out, n = correction_report(proj)
+    import zipfile
+    names = zipfile.ZipFile(out).namelist()
+    assert n == 6 and "corrections.json" in names and sum(x.startswith("pictures/") for x in names) == 6
