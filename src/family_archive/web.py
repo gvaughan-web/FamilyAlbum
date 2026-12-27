@@ -3,14 +3,21 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import shutil
+import time
+from collections import Counter
 from pathlib import Path, PurePosixPath
 
 import cv2
-from flask import Flask, abort, jsonify, request, send_file, Response
+from flask import Flask, abort, jsonify, request, send_file, send_from_directory, Response
 
 from .dates import estimate_years
+from .analyze import ANALYSIS_VERSION
 from .faces import SPLIT, clusters_view
+from .jobs import Jobs, log
 from .imaging import apply_geometry, apply_recipe, load_image, recipe_flip, recipe_rotate, resize_max
+from . import __version__
 from .project import ATTENTION, STATUSES, Project, final_year
 
 STATIC = Path(__file__).parent / "static"
@@ -46,6 +53,61 @@ def _public(it: dict) -> dict:
 
 def create_app(proj: Project) -> Flask:
     app = Flask(__name__, static_folder=None)
+    jobs = Jobs(proj)
+    found = {"t": 0.0, "n": 0}
+
+    def scans_found() -> int:
+        """How many image files are in the scans folder (counted at most every 20 seconds)."""
+        if time.time() - found["t"] > 20:
+            found["n"], found["t"] = len(proj.source_files()), time.time()
+        return found["n"]
+
+    @app.get("/api/status")
+    def status():
+        items = proj.items()
+        count = Counter(i["status"] for i in items)
+        with proj.lock:
+            faces, named = proj.db.execute(
+                "SELECT COUNT(*), COUNT(person) FROM faces").fetchone()
+        exported = sum(1 for i in items if i.get("exported"))
+        videos = sorted(p.name for p in proj.output.glob("*.mp4") if not p.name.endswith(".part.mp4")) if proj.output.exists() else []
+        music_dir = proj.root / "music"
+        music = sorted(p.name for p in music_dir.iterdir()
+                       if p.suffix.lower() in (".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg")) \
+            if music_dir.is_dir() else []
+        return jsonify({
+            "version": __version__, "scans_found": scans_found(), "analysed": len(items),
+            "pending": count["pending"], "approved": count["approved"], "original": count["original"],
+            "excluded": count["excluded"],
+            "attention": sum(1 for i in items if i["status"] == "pending" and ATTENTION & set(i.get("flags", []))),
+            "recheck": sum(1 for i in items if i.get("av", 1) < ANALYSIS_VERSION and i["status"] == "pending"
+                           and i["recipe"] == i["proposed"]),
+            "faces": faces, "faces_named": named, "people": sorted(proj.people()),
+            "exported": exported, "videos": videos, "music": music,
+            "tools": {"ffmpeg": bool(shutil.which("ffmpeg")), "exiftool": bool(shutil.which("exiftool"))},
+            "job": jobs.snapshot()})
+
+    @app.get("/api/job")
+    def job():
+        return jsonify(jobs.snapshot())
+
+    @app.post("/api/job")
+    def start_job():
+        body = request.get_json(force=True) or {}
+        try:
+            found["t"] = 0.0
+            return jsonify(jobs.start(body.get("kind", ""), body))
+        except (RuntimeError, ValueError) as e:
+            return jsonify({"error": str(e)}), 409
+
+    @app.post("/api/job/stop")
+    def stop_job():
+        jobs.stop()
+        return jsonify(jobs.snapshot())
+
+    @app.get("/library/<path:rel>")
+    def library(rel):
+        return send_from_directory(proj.output, rel, conditional=True)
 
     def item_or_404(iid: str) -> dict:
         it = proj.get(iid)
@@ -183,8 +245,10 @@ def create_app(proj: Project) -> Flask:
 def serve(proj: Project, port: int = 8765, open_browser: bool = True, host: str = "127.0.0.1") -> None:
     """host stays 127.0.0.1 unless running in a container, where the published port decides who can reach it."""
     app = create_app(proj)
-    url = f"http://127.0.0.1:{port}"
-    print(f"Review screen: {url}   (Ctrl+C to stop)", flush=True)
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)   # no line per thumbnail; tasks log themselves
+    url = f"http://localhost:{port}"
+    log("app", f"Family Album {__version__} is running. Open {url}")
+    log("app", f"Scans: {proj.source}   Project: {proj.root}   Library: {proj.output}")
     if open_browser:
         import threading, webbrowser
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()

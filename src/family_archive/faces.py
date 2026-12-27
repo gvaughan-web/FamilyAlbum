@@ -87,6 +87,7 @@ def scan_faces(proj: Project, engine: FaceEngine | None = None, progress=print) 
     for k, it in enumerate(items, 1):
         sig = json.dumps([it["recipe"]["rot"], it["recipe"]["flip"], it["recipe"]["crop"]])
         if it.get("faces_sig") == sig:
+            progress(f"faces {k}/{len(items)}")
             continue
         with proj.lock:
             old = {tuple(np.round(json.loads(d)["bbox"])): p for d, p in proj.db.execute(
@@ -109,8 +110,7 @@ def scan_faces(proj: Project, engine: FaceEngine | None = None, progress=print) 
             n += 1
         it["faces_sig"] = sig
         proj.put(it)
-        if k % 25 == 0 or k == len(items):
-            progress(f"  faces: {k}/{len(items)} pictures")
+        progress(f"faces {k}/{len(items)}")
     with proj.lock:
         proj.db.commit()
     cluster_faces(proj)

@@ -119,6 +119,18 @@ class Project:
             self.db.commit()
 
 
+def throttled(sink=print, every: int = 20):
+    """Progress printer for the command line: one line every `every` items, plus warnings and the last one."""
+    import re
+    pat = re.compile(r"(\d+)/(\d+)")
+
+    def progress(msg: str) -> None:
+        m = pat.search(msg)
+        if not m or int(m.group(1)) % every == 0 or m.group(1) == m.group(2):
+            sink("  " + msg.strip())
+    return progress
+
+
 def final_year(item: dict) -> tuple[int | None, str]:
     """Best year we have for a picture and where it came from."""
     for key, src in (("year_user", "you"), ("year_hint", "folder/file name"), ("year_est", "estimated")):

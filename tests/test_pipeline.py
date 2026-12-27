@@ -86,3 +86,28 @@ def test_originals_never_change(tmp_path):
     assert export(proj, fmt="tiff", progress=lambda *_: None)["unchanged"] == 2
     assert before == {p.name: hashlib.md5(p.read_bytes()).hexdigest() for p in src.iterdir()}
     assert apply_recipe(_scan(), proj.items()[0]["recipe"]).shape[0] < 420
+
+
+def test_picture_in_corner_of_backlight():
+    """A slide sitting off-centre on a light source: uneven bright background on two sides only."""
+    rng = np.random.default_rng(5)
+    h, w = 600, 900
+    img = np.zeros((h, w, 3), np.uint8)
+    img[:] = (np.array([230, 222, 192]) + np.linspace(0, 1, w)[None, :, None] * np.array([8, 14, 12])).astype(np.uint8)
+    img[:10] = 40                                            # holder edge
+    grain = cv2.GaussianBlur(rng.normal(0, 25, (h - 90, w - 240, 3)).astype(np.float32), (0, 0), 2) * 3
+    img[90:, 240:] = np.clip(grain + np.array([80, 110, 120]), 0, 255).astype(np.uint8)
+    angle, crop, _ = detect_crop(img)
+    assert angle == 0.0
+    assert abs(crop[0] - 240 / w) < 0.02 and abs(crop[1] - 90 / h) < 0.02 and crop[2:] == [1.0, 1.0]
+
+
+def test_white_sky_is_not_cropped():
+    rng = np.random.default_rng(6)
+    h, w = 600, 900
+    grain = cv2.GaussianBlur(rng.normal(0, 25, (h, w, 3)).astype(np.float32), (0, 0), 2) * 3
+    img = np.clip(grain + np.array([70, 110, 90]), 0, 255).astype(np.uint8)
+    horizon = (180 + 40 * np.sin(np.arange(w) / 60)).astype(int)
+    for x in range(w):
+        img[:horizon[x], x] = 252
+    assert detect_crop(img)[1] == [0.0, 0.0, 1.0, 1.0]

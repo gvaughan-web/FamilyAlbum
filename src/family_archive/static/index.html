@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Family Archive – review</title>
+<title>Family Album</title>
 <link rel="icon" href="data:,">
 <style>
   :root { --bg:#16181b; --panel:#1f2226; --line:#30343a; --text:#e8e6e1; --dim:#9a9a94;
@@ -52,14 +52,29 @@
   .pager { display:flex; gap:10px; align-items:center; justify-content:center; padding:12px 16px 0; }
   .pager:empty { display:none; } #pagerBottom { padding-bottom:24px; }
   #folder { max-width:260px; }
+  #home { max-width:980px; margin:0 auto; padding:16px; }
+  .panel, .step { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; margin-bottom:12px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin:6px 0; }
+  .bar { height:8px; background:#2a2e33; border-radius:4px; overflow:hidden; margin:10px 0 6px; }
+  .bar i { display:block; height:100%; width:0; background:var(--accent); transition:width .4s; }
+  .bar.busy i { background:var(--ok); } .bar.failed i { background:var(--bad); }
+  #actLog { max-height:260px; overflow:auto; background:#0e0f11; border-radius:6px; padding:10px; font-size:12px; margin:8px 0; white-space:pre-wrap; }
+  .step { display:flex; gap:14px; align-items:flex-start; }
+  .step .num { flex:none; width:30px; height:30px; border-radius:50%; background:#2a2e33; display:grid; place-items:center; font-weight:600; }
+  .step .body { flex:1; min-width:0; } .step h3 { margin:2px 0 4px; font-size:16px; } .step p { margin:4px 0; }
+  .step .act { display:flex; flex-direction:column; gap:8px; flex:none; }
+  .stat { color:var(--text); } button:disabled { opacity:.45; cursor:not-allowed; }
+  #videos a { display:inline-block; margin:6px 12px 0 0; color:var(--accent); }
+  #jobPill { border-color:var(--ok); color:var(--ok); }
   kbd { background:#2a2e33; border:1px solid var(--line); border-radius:4px; padding:0 5px; font-size:12px; }
   @media (max-width:800px) { #views { grid-template-columns:1fr; grid-template-rows:1fr 1fr; } }
 </style>
 </head>
 <body>
 <header>
-  <h1>Family Archive</h1>
-  <button id="tabPhotos" class="on">Photos</button>
+  <h1>Family Album</h1>
+  <button id="tabHome" class="on">Home</button>
+  <button id="tabPhotos">Photos</button>
   <button id="tabPeople">People</button>
   <select id="filter" aria-label="Filter">
     <option value="pending">To review</option>
@@ -72,11 +87,67 @@
   <select id="folder" aria-label="Folder"><option value="">All folders</option></select>
   <span id="counts" class="dim"></span>
   <span class="spacer"></span>
+  <button id="jobPill" style="display:none" title="Show what is running"></button>
   <button id="bulk" title="Approve every picture still to review that has no warning">Approve all without warnings</button>
 </header>
 
+<section id="home">
+  <div class="panel" id="activity">
+    <div class="row"><strong id="actTitle">Nothing is running</strong><span class="spacer"></span>
+      <button id="actStop" style="display:none">Stop</button></div>
+    <div id="actMsg" class="dim">Pick a step below. Long steps keep running if you close this page.</div>
+    <div class="bar"><i id="actBar"></i></div>
+    <details id="actDetails"><summary>Activity log</summary><pre id="actLog"></pre>
+      <p class="dim">The same log is in Docker Desktop: Containers, family-album, Logs.</p></details>
+  </div>
+
+  <div class="step"><span class="num">1</span><div class="body">
+    <h3>Analyse the scans</h3>
+    <p class="dim">Looks at every scan and proposes rotation, straightening, crop and colour fixes. Changes nothing. Run it again whenever you add scans.</p>
+    <p id="s1" class="stat"></p>
+    <label><input type="checkbox" id="optFaces" checked> Check which way up using faces (recommended, slower)</label>
+    </div><div class="act"><button class="ok job" id="runAnalyze">Analyse scans</button></div></div>
+
+  <div class="step"><span class="num">2</span><div class="body">
+    <h3>Review the proposals</h3>
+    <p class="dim">See each original beside the result. Approve, adjust, keep the original or leave it out.</p>
+    <p id="s2" class="stat"></p>
+    </div><div class="act"><button id="goPhotos">Open photos</button></div></div>
+
+  <div class="step"><span class="num">3</span><div class="body">
+    <h3>Find and name people</h3>
+    <p class="dim">Groups faces that look alike. Name each group and add birth years so pictures can be dated.</p>
+    <p id="s3" class="stat"></p>
+    </div><div class="act"><button class="ok job" id="runFaces">Find faces</button><button id="goPeople">Open people</button></div></div>
+
+  <div class="step"><span class="num">4</span><div class="body">
+    <h3>Build the library</h3>
+    <p class="dim">Writes approved pictures into decade and year folders inside your results folder. Safe to repeat after any change.</p>
+    <p id="s4" class="stat"></p>
+    <label>Format <select id="optFormat"><option value="jpg">JPEG (smaller, for sharing)</option><option value="tiff">TIFF (largest, archival)</option><option value="png">PNG</option></select></label>
+    </div><div class="act"><button class="ok job" id="runExport">Build library</button></div></div>
+
+  <div class="step"><span class="num">5</span><div class="body">
+    <h3>Make the videos</h3>
+    <p class="dim">A timeline of every approved picture in date order, or one person through the years.</p>
+    <div class="row">
+      <label>Title <input id="optTitle" value="Our Family" size="22"></label>
+      <label>Music <select id="optMusic"><option value="">None</option></select></label>
+      <button class="ok job" id="runVideo">Make family video</button>
+    </div>
+    <div class="row">
+      <label>Person <select id="optPerson"></select></label>
+      <button class="ok job" id="runPerson">Make their video</button>
+    </div>
+    <p class="dim">For music, put audio files in a folder called <code>music</code> inside your results folder.</p>
+    <div id="videos"></div>
+    </div></div>
+
+  <p class="dim" id="about"></p>
+</section>
+
 <nav class="pager" id="pagerTop"></nav>
-<main id="grid"></main>
+<main id="grid" style="display:none"></main>
 <nav class="pager" id="pagerBottom"></nav>
 
 <section id="people">
@@ -297,13 +368,80 @@ document.addEventListener('keydown', e => {
 });
 
 // ---- people
-function tab(people) {
-  $('grid').style.display = people ? 'none' : 'grid'; $('people').style.display = people ? 'block' : 'none';
-  ['pagerTop', 'pagerBottom', 'folder', 'filter', 'bulk'].forEach(id => $(id).style.display = people ? 'none' : '');
-  $('tabPeople').classList.toggle('on', people); $('tabPhotos').classList.toggle('on', !people);
-  people ? loadPeople() : load();
+let view = 'home';
+function tab(name) {
+  view = name;
+  $('home').style.display = name === 'home' ? 'block' : 'none';
+  $('grid').style.display = name === 'photos' ? 'grid' : 'none';
+  $('people').style.display = name === 'people' ? 'block' : 'none';
+  ['pagerTop', 'pagerBottom', 'folder', 'filter', 'bulk', 'counts'].forEach(id => $(id).style.display = name === 'photos' ? '' : 'none');
+  $('tabHome').classList.toggle('on', name === 'home'); $('tabPhotos').classList.toggle('on', name === 'photos');
+  $('tabPeople').classList.toggle('on', name === 'people');
+  if (name === 'home') refresh(); else if (name === 'photos') load(); else loadPeople();
 }
-$('tabPhotos').onclick = () => tab(false); $('tabPeople').onclick = () => tab(true);
+$('tabHome').onclick = () => tab('home'); $('tabPhotos').onclick = () => tab('photos'); $('tabPeople').onclick = () => tab('people');
+$('goPhotos').onclick = () => tab('photos'); $('goPeople').onclick = () => tab('people'); $('jobPill').onclick = () => tab('home');
+
+// ---- home: steps, progress and log
+let lastJobState = '', timer = null;
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+function showJob(j) {
+  const running = j && j.state === 'running';
+  document.querySelectorAll('button.job').forEach(b => b.disabled = running);
+  $('actStop').style.display = running ? '' : 'none';
+  const bar = $('actBar').parentElement;
+  bar.className = 'bar' + (running ? ' busy' : j && j.state === 'failed' ? ' failed' : '');
+  if (!j) { $('jobPill').style.display = 'none'; return; }
+  const pct = j.total ? Math.round(100 * j.done / j.total) : (running ? 3 : 100);
+  $('actBar').style.width = (running ? pct : 100) + '%';
+  const secs = Math.round((j.finished || Date.now() / 1000) - j.started);
+  const took = secs >= 90 ? `${Math.round(secs / 60)} min` : `${secs} s`;
+  let eta = '';
+  if (running && j.total && j.done > 3) { const left = Math.round(secs * (j.total - j.done) / j.done); eta = ` · about ${left >= 90 ? Math.round(left / 60) + ' min' : left + ' s'} left`; }
+  $('actTitle').textContent = running ? `${j.label}${j.total ? ` · ${pct}%` : ''}` : `${j.label}: ${j.state}`;
+  $('actMsg').textContent = running ? `${j.message}${eta}` : `${j.result} (${took})`;
+  $('actMsg').className = j.state === 'failed' ? '' : 'dim';
+  if (j.link && !running) { const a = document.createElement('a'); a.href = j.link; a.target = '_blank'; a.textContent = ' Watch it'; a.style.color = 'var(--accent)'; $('actMsg').appendChild(a); }
+  const logEl = $('actLog'), stick = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 20;
+  logEl.textContent = j.log.join('\n'); if (stick) logEl.scrollTop = logEl.scrollHeight;
+  $('jobPill').style.display = running ? '' : 'none';
+  $('jobPill').textContent = running ? `${j.label}${j.total ? ` ${pct}%` : '...'}` : '';
+}
+async function refresh() {
+  let st;
+  try { st = await api('/api/status'); } catch (e) { $('actTitle').textContent = 'Cannot reach Family Album'; $('actMsg').textContent = 'Is the family-album container running in Docker Desktop?'; return; }
+  const fresh = Math.max(0, st.scans_found - st.analysed);
+  $('s1').textContent = `${plural(st.scans_found, 'scan')} in your folder · ${st.analysed} analysed` + (fresh ? ` · ${fresh} new` : '') + (st.recheck ? ` · ${st.recheck} unreviewed pictures will get improved crop suggestions` : '') + (!fresh && !st.recheck && st.scans_found ? ' · all up to date' : '');
+  $('s2').textContent = st.analysed ? `${st.pending} to review (${st.attention} with warnings) · ${st.approved} approved · ${st.original} kept as scanned · ${st.excluded} left out` : 'Nothing analysed yet.';
+  $('s3').textContent = st.faces ? `${plural(st.faces, 'face')} found · ${st.faces_named} faces named · ${st.people.length} ${st.people.length === 1 ? 'person' : 'people'} named` : 'No faces found yet.';
+  $('s4').textContent = `${plural(st.exported, 'picture')} in the library` + (st.approved + st.original > st.exported ? ` · ${st.approved + st.original - st.exported} approved and waiting` : '');
+  const fill = (id, list, first) => { const el = $(id), keep = el.value; el.innerHTML = '';
+    (first ? [['', first]] : []).concat(list.map(v => [v, v])).forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; el.appendChild(o); });
+    if ([...el.options].some(o => o.value === keep)) el.value = keep; };
+  fill('optMusic', st.music, 'None'); fill('optPerson', st.people, st.people.length ? null : 'Name people first');
+  $('videos').innerHTML = '';
+  st.videos.forEach(v => { const a = document.createElement('a'); a.href = '/library/' + encodeURIComponent(v); a.target = '_blank'; a.textContent = '▶ ' + v; $('videos').appendChild(a); });
+  $('about').textContent = `Family Album ${st.version} · video encoder ${st.tools.ffmpeg ? 'ready' : 'missing'} · photo tagging ${st.tools.exiftool ? 'ready' : 'missing'}`;
+  showJob(st.job);
+  const state = st.job ? st.job.state : '';
+  if (lastJobState === 'running' && state !== 'running' && view === 'photos') load();
+  lastJobState = state;
+  clearTimeout(timer);
+  timer = setTimeout(refresh, state === 'running' ? 1200 : (view === 'home' ? 8000 : 20000));
+}
+async function run(kind, extra) {
+  const r = await fetch('/api/job', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.assign({kind}, extra || {}))});
+  const j = await r.json();
+  if (j.error) { $('actTitle').textContent = 'Not started'; $('actMsg').textContent = j.error; return; }
+  $('actDetails').open = true; refresh(); window.scrollTo(0, 0);
+}
+$('runAnalyze').onclick = () => run('analyze', {faces: $('optFaces').checked});
+$('runFaces').onclick = () => run('faces');
+$('runExport').onclick = () => run('export', {format: $('optFormat').value});
+$('runVideo').onclick = () => run('video', {title: $('optTitle').value, music: $('optMusic').value});
+$('runPerson').onclick = () => { if ($('optPerson').value) run('video', {person: $('optPerson').value, music: $('optMusic').value}); };
+$('actStop').onclick = async () => { await api('/api/job/stop', {}); refresh(); };
+
 let clusterLimit = 40;
 async function loadPeople() {
   const y = window.scrollY;
@@ -349,7 +487,7 @@ async function loadPeople() {
 $('singles').onchange = loadPeople;
 $('moreClusters').onclick = () => { clusterLimit += 40; loadPeople(); };
 $('redate').onclick = async () => { const r = await api('/api/dates', {}); $('redateMsg').textContent = `Updated ${r.changed} pictures.`; };
-load();
+tab('home');
 </script>
 </body>
 </html>

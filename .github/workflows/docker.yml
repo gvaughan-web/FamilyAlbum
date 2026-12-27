@@ -2,7 +2,7 @@ name: Docker image
 
 on:
   push:
-    branches: [main, docker-launcher]
+    branches: [main, web-app]
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,17 @@ jobs:
           mkdir -p /tmp/scans /tmp/project
           docker run --rm --entrypoint python ghcr.io/gvaughan-web/familyalbum:latest -c "import numpy as np, cv2; cv2.imwrite('/tmp/x.jpg', np.full((300,400,3),128,np.uint8))"
           docker run --rm -v /tmp/scans:/scans:ro -v /tmp/project:/project ghcr.io/gvaughan-web/familyalbum:latest status
+
+      - name: Web app starts and answers
+        run: |
+          docker run -d --name family-album -p 127.0.0.1:8765:8765 -v /tmp/scans:/scans:ro -v /tmp/project:/project ghcr.io/gvaughan-web/familyalbum:latest
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8765/api/status && break; sleep 1; done
+          curl -fs http://127.0.0.1:8765/ | grep -q "Family Album"
+          curl -fs -X POST -H 'Content-Type: application/json' -d '{"kind":"analyze","faces":false}' http://127.0.0.1:8765/api/job
+          sleep 3
+          curl -fs http://127.0.0.1:8765/api/job | grep -q '"state":"done"'
+          docker logs family-album
+          docker rm -f family-album
 
       - name: Publish
         run: docker push ghcr.io/gvaughan-web/familyalbum:latest
