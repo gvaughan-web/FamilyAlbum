@@ -106,7 +106,7 @@
     <p class="dim">Looks at every scan and proposes rotation, straightening, crop and colour fixes. Changes nothing. Run it again whenever you add scans.</p>
     <p id="s1" class="stat"></p>
     <label><input type="checkbox" id="optFaces" checked> Check which way up using faces (recommended, slower)</label>
-    </div><div class="act"><button class="ok job" id="runAnalyze">Analyse new scans</button></div></div>
+    </div><div class="act"><button class="ok job" id="runAnalyze">Analyse scans</button></div></div>
 
   <div class="step"><span class="num">2</span><div class="body">
     <h3>Review the proposals</h3>
@@ -411,7 +411,7 @@ async function refresh() {
   let st;
   try { st = await api('/api/status'); } catch (e) { $('actTitle').textContent = 'Cannot reach Family Album'; $('actMsg').textContent = 'Is the family-album container running in Docker Desktop?'; return; }
   const fresh = Math.max(0, st.scans_found - st.analysed);
-  $('s1').textContent = `${plural(st.scans_found, 'scan')} in your folder · ${st.analysed} analysed` + (fresh ? ` · ${fresh} new` : st.scans_found ? ' · all up to date' : '');
+  $('s1').textContent = `${plural(st.scans_found, 'scan')} in your folder · ${st.analysed} analysed` + (fresh ? ` · ${fresh} new` : '') + (st.recheck ? ` · ${st.recheck} unreviewed pictures will get improved crop suggestions` : '') + (!fresh && !st.recheck && st.scans_found ? ' · all up to date' : '');
   $('s2').textContent = st.analysed ? `${st.pending} to review (${st.attention} with warnings) · ${st.approved} approved · ${st.original} kept as scanned · ${st.excluded} left out` : 'Nothing analysed yet.';
   $('s3').textContent = st.faces ? `${plural(st.faces, 'face')} found · ${st.faces_named} faces named · ${st.people.length} ${st.people.length === 1 ? 'person' : 'people'} named` : 'No faces found yet.';
   $('s4').textContent = `${plural(st.exported, 'picture')} in the library` + (st.approved + st.original > st.exported ? ` · ${st.approved + st.original - st.exported} approved and waiting` : '');

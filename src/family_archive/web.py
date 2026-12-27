@@ -13,6 +13,7 @@ import cv2
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory, Response
 
 from .dates import estimate_years
+from .analyze import ANALYSIS_VERSION
 from .faces import SPLIT, clusters_view
 from .jobs import Jobs, log
 from .imaging import apply_geometry, apply_recipe, load_image, recipe_flip, recipe_rotate, resize_max
@@ -79,6 +80,8 @@ def create_app(proj: Project) -> Flask:
             "pending": count["pending"], "approved": count["approved"], "original": count["original"],
             "excluded": count["excluded"],
             "attention": sum(1 for i in items if i["status"] == "pending" and ATTENTION & set(i.get("flags", []))),
+            "recheck": sum(1 for i in items if i.get("av", 1) < ANALYSIS_VERSION and i["status"] == "pending"
+                           and i["recipe"] == i["proposed"]),
             "faces": faces, "faces_named": named, "people": sorted(proj.people()),
             "exported": exported, "videos": videos, "music": music,
             "tools": {"ffmpeg": bool(shutil.which("ffmpeg")), "exiftool": bool(shutil.which("exiftool"))},

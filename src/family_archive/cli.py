@@ -73,7 +73,7 @@ def main(argv=None) -> None:
     if a.cmd == "analyze":
         from .analyze import analyze
         c = analyze(proj, use_faces=not a.no_faces, force=a.force, progress=throttled())
-        print(f"Done: {c['new']} analysed, {c['skipped']} already done, {c['failed']} unreadable.")
+        print(f"Done: {c['new']} analysed, {c['improved']} re-checked, {c['skipped']} already done, {c['failed']} unreadable.")
         print("Next: farchive review")
     elif a.cmd == "review":
         from .web import serve

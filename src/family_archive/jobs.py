@@ -106,7 +106,8 @@ class Jobs:
                 if params.get("faces", True):
                     self._note(job, "Loading the face detector (first time downloads it, about a minute)")
                 c = analyze(proj, use_faces=params.get("faces", True), progress=progress)
-                result = f"{c['new']} analysed, {c['skipped']} already done, {c['failed']} could not be read."
+                result = (f"{c['new']} analysed, {c['improved']} re-checked with the improved crop finder, "
+                          f"{c['skipped']} already done, {c['failed']} could not be read.")
             elif kind == "faces":
                 from .dates import estimate_years
                 from .faces import scan_faces
