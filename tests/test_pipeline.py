@@ -111,3 +111,35 @@ def test_white_sky_is_not_cropped():
     for x in range(w):
         img[:horizon[x], x] = 252
     assert detect_crop(img)[1] == [0.0, 0.0, 1.0, 1.0]
+
+
+def _grain(h, w, base, seed):
+    rng = np.random.default_rng(seed)
+    g = cv2.GaussianBlur(rng.normal(0, 25, (h, w, 3)).astype(np.float32), (0, 0), 2) * 3
+    return np.clip(g + np.array(base), 0, 255).astype(np.uint8)
+
+
+def test_black_bars_beside_a_small_format_slide():
+    h, w = 600, 900
+    img = np.full((h, w, 3), (3, 4, 12), np.uint8)
+    img[:, 150:720] = _grain(h, 570, (90, 120, 110), 7)
+    angle, crop, _ = detect_crop(img)
+    assert angle == 0.0 and crop[1] == 0.0 and crop[3] == 1.0
+    assert abs(crop[0] - 150 / w) < 0.02 and abs(crop[2] - 720 / w) < 0.02
+
+
+def test_backlight_with_holder_rim_and_dark_picture_edge():
+    """Light on three sides, a mixed dark/bright holder rim at the top, deep shadow inside the picture."""
+    h, w = 600, 900
+    img = np.full((h, w, 3), (232, 224, 198), np.uint8)
+    img[:6] = 30
+    img[6:14, 80:260] = 60
+    img[6:14, 520:760] = 60
+    pic = _grain(h - 80, w - 250, (60, 90, 80), 8)
+    pic[:, :90] = _grain(h - 80, 90, (10, 14, 12), 9)   # a tree trunk in deep shadow at the picture's edge
+    pic[200:420, 300:520] = 6                          # and a featureless black shadow inside it
+    img[80:, 140:w - 110] = pic
+    angle, crop, _ = detect_crop(img)
+    assert angle == 0.0
+    assert abs(crop[0] - 140 / w) < 0.02 and abs(crop[1] - 80 / h) < 0.02
+    assert abs(crop[2] - (w - 110) / w) < 0.02 and crop[3] == 1.0
