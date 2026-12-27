@@ -57,6 +57,7 @@ def analyze(proj: Project, use_faces: bool = True, force: bool = False, progress
         old = proj.get(iid)
         if old and old.get("sig") == sig and not force:
             counts["skipped"] += 1
+            progress(f"analysed {n}/{len(files)}")
             continue
         try:
             w, h, bits = make_proxy(path, proj.proxy_path(iid))
@@ -73,6 +74,5 @@ def analyze(proj: Project, use_faces: bool = True, force: bool = False, progress
             item.update(status=old["status"], recipe=old["recipe"], year_user=old.get("year_user"))
         proj.put(item)
         counts["new"] += 1
-        if n % 20 == 0 or n == len(files):
-            progress(f"  analysed {n}/{len(files)}")
+        progress(f"analysed {n}/{len(files)}")
     return counts

@@ -2,7 +2,7 @@ name: Docker image
 
 on:
   push:
-    branches: [main, docker-launcher]
+    branches: [main, web-app]
   workflow_dispatch:
 
 permissions:

@@ -1,26 +1,23 @@
-# Copy .env.example to .env and set the two folders before first use.
+# Family Album as one long-running container. Copy .env.example to .env and set the two folders, then:
 #
-#   docker compose run --rm farchive analyze     run any farchive command
-#   docker compose up review                     review screen at http://localhost:8765
-
-x-farchive: &farchive
-  build: .
-  image: family-archive
-  volumes:
-    - "${SCANS_DIR:?Set SCANS_DIR in the .env file}:/scans:ro"     # read-only: scans cannot be changed
-    - "${PROJECT_DIR:?Set PROJECT_DIR in the .env file}:/project"
-    - models:/models
+#   docker compose up -d        start it (also shows in Docker Desktop as "family-album")
+#   http://localhost:8765       the app
+#   docker compose logs -f      what it is doing
+#   docker compose down         stop and remove it (your scans, decisions and library are kept)
 
 services:
-  farchive:
-    <<: *farchive
-    profiles: ["cli"]
-
-  review:
-    <<: *farchive
-    command: ["review", "--no-browser"]
+  family-album:
+    image: ghcr.io/gvaughan-web/familyalbum:latest
+    build: .
+    container_name: family-album
+    restart: unless-stopped
     ports:
       - "127.0.0.1:${PORT:-8765}:8765"     # reachable from this computer only
+    volumes:
+      - "${SCANS_DIR:?Set SCANS_DIR in the .env file}:/scans:ro"     # read-only: scans cannot be changed
+      - "${PROJECT_DIR:?Set PROJECT_DIR in the .env file}:/project"
+      - models:/models
 
 volumes:
   models:
+    name: familyalbum_models

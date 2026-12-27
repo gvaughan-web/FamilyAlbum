@@ -1,0 +1,150 @@
+"""Background work for the web app: one long task at a time, with progress, a log and a stop button.
+
+Everything is also written to standard output, so `docker logs` (or the Logs
+tab in Docker Desktop) shows the same history.
+"""
+from __future__ import annotations
+
+import datetime
+import re
+import threading
+import time
+import traceback
+from collections import deque
+
+from .project import Project
+
+LABELS = {"analyze": "Analysing scans", "faces": "Finding faces", "export": "Building the library",
+          "video": "Making the video"}
+_COUNT = re.compile(r"(\d+)/(\d+)")
+
+
+class Stopped(Exception):
+    pass
+
+
+def log(source: str, message: str) -> None:
+    print(f"{datetime.datetime.now():%Y-%m-%d %H:%M:%S} [{source}] {message}", flush=True)
+
+
+class Jobs:
+    def __init__(self, proj: Project):
+        self.proj = proj
+        self.lock = threading.Lock()
+        self.job: dict | None = None
+        self.seq = 0
+
+    def snapshot(self) -> dict | None:
+        with self.lock:
+            if not self.job:
+                return None
+            j = dict(self.job)
+            j["log"] = list(j["log"])
+            j.pop("stop", None)
+            return j
+
+    def running(self) -> bool:
+        with self.lock:
+            return bool(self.job and self.job["state"] == "running")
+
+    def stop(self) -> None:
+        with self.lock:
+            if self.job and self.job["state"] == "running":
+                self.job["stop"] = True
+                self.job["message"] = "Stopping..."
+
+    def start(self, kind: str, params: dict) -> dict:
+        if kind not in LABELS:
+            raise ValueError(f"Unknown task: {kind}")
+        with self.lock:
+            if self.job and self.job["state"] == "running":
+                raise RuntimeError(f"{self.job['label']} is still running.")
+            self.seq += 1
+            self.job = {"id": self.seq, "kind": kind, "label": LABELS[kind], "state": "running",
+                        "message": "Starting...", "done": 0, "total": 0, "log": deque(maxlen=400),
+                        "started": time.time(), "finished": None, "result": "", "link": "", "stop": False}
+            job = self.job
+        threading.Thread(target=self._run, args=(job, params), daemon=True, name=f"job-{kind}").start()
+        return self.snapshot()
+
+    # ------------------------------------------------------------------
+    def _note(self, job: dict, message: str, to_log: bool = True) -> None:
+        with self.lock:
+            job["message"] = message
+            if to_log:
+                job["log"].append(f"{datetime.datetime.now():%H:%M:%S}  {message}")
+        if to_log:
+            log(job["kind"], message)
+
+    def _progress(self, job: dict):
+        last = {"t": 0.0}
+
+        def progress(message: str) -> None:
+            if job["stop"]:
+                raise Stopped()
+            message = message.strip()
+            m = _COUNT.search(message)
+            if m:
+                done, total = int(m.group(1)), int(m.group(2))
+                with self.lock:
+                    job["done"], job["total"], job["message"] = done, total, message
+                # keep the log readable: a line every few seconds, plus the last one
+                now = time.time()
+                if done == total or now - last["t"] >= 5:
+                    last["t"] = now
+                    self._note(job, message)
+            else:
+                self._note(job, message)
+        return progress
+
+    def _run(self, job: dict, params: dict) -> None:
+        kind, proj, progress = job["kind"], self.proj, self._progress(job)
+        self._note(job, f"{job['label']} started")
+        try:
+            if kind == "analyze":
+                from .analyze import analyze
+                if params.get("faces", True):
+                    self._note(job, "Loading the face detector (first time downloads it, about a minute)")
+                c = analyze(proj, use_faces=params.get("faces", True), progress=progress)
+                result = f"{c['new']} analysed, {c['skipped']} already done, {c['failed']} could not be read."
+            elif kind == "faces":
+                from .dates import estimate_years
+                from .faces import scan_faces
+                self._note(job, "Loading the face models (first time downloads them, a few minutes)")
+                n = scan_faces(proj, progress=progress)
+                estimate_years(proj)
+                result = f"{n} new faces found and grouped. Name them on the People page."
+            elif kind == "export":
+                from .dates import estimate_years
+                from .export import export
+                estimate_years(proj)
+                c = export(proj, fmt=params.get("format", "jpg"), layout=params.get("layout", "date"),
+                           progress=progress)
+                result = f"{c['written']} written, {c['unchanged']} unchanged, {c['failed']} failed."
+            else:
+                from .video import build_video
+                person = (params.get("person") or "").strip() or None
+                name = f"{person} through the years.mp4" if person else "family.mp4"
+                music = params.get("music") or None
+                if music:
+                    music_file = (proj.root / "music" / music).resolve()
+                    if proj.root / "music" not in music_file.parents or not music_file.is_file():
+                        raise SystemExit("Music must be a file in the project's music folder.")
+                    music = str(music_file)
+                self._note(job, "Preparing slides")
+                build_video(proj, proj.output / name, person=person,
+                            title=(params.get("title") or "Our Family").strip(), music=music,
+                            limit=int(params["limit"]) if params.get("limit") else None, progress=progress)
+                result = f"Saved as {name} in the library."
+                job["link"] = f"/library/{name}"
+            state = "done"
+        except Stopped:
+            state, result = "stopped", "Stopped. Work finished so far is kept; run it again to continue."
+        except SystemExit as e:            # the tool's own "cannot do that" messages
+            state, result = "failed", str(e)
+        except Exception as e:
+            state, result = "failed", f"{type(e).__name__}: {e}"
+            log(kind, traceback.format_exc())
+        with self.lock:
+            job["state"], job["result"], job["finished"] = state, result, time.time()
+        self._note(job, f"{job['label']} {state}: {result}")

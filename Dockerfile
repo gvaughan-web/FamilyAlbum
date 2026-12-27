@@ -24,5 +24,9 @@ ENV UNIFACE_CACHE_DIR=/models \
 
 WORKDIR /project
 EXPOSE 8765
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/job', timeout=4)" || exit 1
+
+# The container is the web app: open http://localhost:8765
 ENTRYPOINT ["farchive"]
-CMD ["status"]
+CMD ["serve", "--no-browser"]

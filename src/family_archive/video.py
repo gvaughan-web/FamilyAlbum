@@ -203,15 +203,33 @@ def build_video(proj: Project, out: str | Path, person: str | None = None, secon
     nf = max(1, int(fade * fps))
     nf = min(nf, min(p[2] for p in plan) // 2 - 1)
     total = sum(p[2] for p in plan) - nf * (len(plan) - 1)
+    part = out.with_name(out.stem + ".part.mp4")   # written here first, so a stopped run keeps the old video
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
            "-s", f"{w}x{h}", "-r", str(fps), "-i", "-"]
     if music:
         cmd += ["-stream_loop", "-1", "-i", str(Path(music).expanduser()), "-map", "0:v", "-map", "1:a",
                 "-c:a", "aac", "-b:a", "192k", "-af", f"afade=t=out:st={max(0, total / fps - 3):.2f}:d=3", "-shortest"]
     cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
-            "-movflags", "+faststart", str(out)]
+            "-movflags", "+faststart", str(part)]
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
+    try:
+        _render(ff, plan, build, nf, w, h, progress)
+        part.replace(out)
+        return out
+    except BaseException:
+        # stopped or failed part-way: do not leave a half-written video behind
+        try:
+            ff.stdin.close()
+        except Exception:
+            pass
+        ff.kill()
+        ff.wait()
+        part.unlink(missing_ok=True)
+        raise
+
+
+def _render(ff, plan, build, nf, w, h, progress):
     def emit(frame):
         ff.stdin.write(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB).tobytes())
 
@@ -227,9 +245,7 @@ def build_video(proj: Project, out: str | Path, person: str | None = None, secon
             b = nxt.frame(j, w, h) if nxt else np.zeros_like(a)   # last slide fades to black
             emit(cv2.addWeighted(a, 1 - mix, b, mix, 0))
         cur = nxt
-        if (k + 1) % 10 == 0 or k + 1 == len(plan):
-            progress(f"  video: {k + 1}/{len(plan)} slides")
+        progress(f"video slide {k + 1}/{len(plan)}")
     ff.stdin.close()
     if ff.wait() != 0:
         raise SystemExit("ffmpeg failed while encoding the video.")
-    return out

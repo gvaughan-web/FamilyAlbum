@@ -1,17 +1,19 @@
-# Family Album launcher for Windows. Started by "Family Album.bat".
-# Runs everything inside Docker, so the only thing to install is Docker Desktop.
+# Family Album starter for Windows. Run by "Family Album.bat".
+# Starts the Family Album container in Docker and opens the app in your browser.
+# After the first start you can also start and stop "family-album" from Docker Desktop.
 # (Plain ASCII on purpose: Windows PowerShell 5.1 misreads other characters.)
+param([switch]$Change)
 
 $Image     = 'ghcr.io/gvaughan-web/familyalbum:latest'
 $Models    = 'familyalbum_models'
-$ReviewBox = 'familyalbum-review'
+$Box       = 'family-album'
 $Port      = 8765
 $SettingsDir  = Join-Path $env:LOCALAPPDATA 'FamilyAlbum'
 $SettingsFile = Join-Path $SettingsDir 'settings.json'
 $script:Cfg = $null
 
 function Say($text, $color = 'Gray') { Write-Host $text -ForegroundColor $color }
-function Pause-Menu { Write-Host ''; [void](Read-Host 'Press Enter to go back to the menu') }
+function Pause-End { Write-Host ''; [void](Read-Host 'Press Enter to close this window') }
 
 function Pick-Folder($prompt) {
     Add-Type -AssemblyName System.Windows.Forms
@@ -20,16 +22,6 @@ function Pick-Folder($prompt) {
     $d.ShowNewFolderButton = $true
     $top = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
     if ($d.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) { return $d.SelectedPath }
-    return $null
-}
-
-function Pick-File($prompt, $filter) {
-    Add-Type -AssemblyName System.Windows.Forms
-    $d = New-Object System.Windows.Forms.OpenFileDialog
-    $d.Title = $prompt
-    $d.Filter = $filter
-    $top = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
-    if ($d.ShowDialog($top) -eq [System.Windows.Forms.DialogResult]::OK) { return $d.FileName }
     return $null
 }
 
@@ -100,12 +92,8 @@ function Ensure-Docker {
     return $false
 }
 
-function Get-Image($force) {
-    if (-not $force) {
-        & docker image inspect $Image *> $null
-        if ($LASTEXITCODE -eq 0) { return $true }
-    }
-    Say 'Downloading Family Album (about 1.5 GB the first time)...' 'Cyan'
+function Get-Image {
+    Say 'Getting the latest Family Album (about 1.5 GB the first time, quick after that)...' 'Cyan'
     & docker pull $Image
     if ($LASTEXITCODE -eq 0) { return $true }
     if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'Dockerfile')) {
@@ -113,115 +101,70 @@ function Get-Image($force) {
         & docker build -t $Image $PSScriptRoot
         if ($LASTEXITCODE -eq 0) { return $true }
     }
+    & docker image inspect $Image *> $null
+    if ($LASTEXITCODE -eq 0) { Say 'Could not update, so using the copy already on this PC.' 'Yellow'; return $true }
     Say 'Could not get the Family Album image. Check the internet connection and try again.' 'Yellow'
     return $false
 }
 
-function Mounts {
-    return @('-v', "$($script:Cfg.scans):/scans:ro", '-v', "$($script:Cfg.project):/project", '-v', "${Models}:/models")
+function Box-State {
+    $state = & docker inspect -f '{{.State.Status}}' $Box 2>$null
+    if ($LASTEXITCODE -ne 0) { return 'missing' }
+    return ("$state").Trim()
 }
 
-function Run-Farchive {
-    param([string[]]$Command, [string[]]$Extra = @())
-    $all = @('run', '--rm', '-it') + (Mounts) + $Extra + @($Image) + $Command
-    & docker @all
-    if ($LASTEXITCODE -ne 0) { Say "That step stopped with an error (code $LASTEXITCODE). The message above says why." 'Yellow' }
-}
-
-function Start-Review {
-    & docker rm -f $ReviewBox *> $null
-    $all = @('run', '-d', '--name', $ReviewBox, '-p', "127.0.0.1:${Port}:8765") + (Mounts) + @($Image, 'review', '--no-browser')
+function Start-Box {
+    $all = @('run', '-d', '--name', $Box, '--restart', 'unless-stopped', '-p', "127.0.0.1:${Port}:8765",
+             '-v', "$($script:Cfg.scans):/scans:ro", '-v', "$($script:Cfg.project):/project", '-v', "${Models}:/models", $Image)
     & docker @all | Out-Null
-    if ($LASTEXITCODE -ne 0) { Say 'Could not start the review screen. The message above says why.' 'Yellow'; return }
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Wait-App {
     $url = "http://localhost:$Port"
-    $up = $false
-    for ($i = 0; $i -lt 40; $i++) {
+    for ($i = 0; $i -lt 60; $i++) {
+        try { Invoke-WebRequest -Uri "$url/api/job" -UseBasicParsing -TimeoutSec 3 | Out-Null; return $true } catch { }
         Start-Sleep -Milliseconds 750
-        try { Invoke-WebRequest -Uri "$url/api/items" -UseBasicParsing -TimeoutSec 3 | Out-Null; $up = $true; break } catch { }
     }
-    if (-not $up) {
-        Say 'The review screen did not come up. Its messages:' 'Yellow'
-        & docker logs --tail 30 $ReviewBox
-        & docker rm -f $ReviewBox *> $null
-        return
-    }
-    Start-Process $url
-    Say "The review screen is open in your browser: $url" 'Green'
-    [void](Read-Host 'Leave this window open while you review. Press Enter here when you are finished')
-    & docker rm -f $ReviewBox *> $null
-}
-
-function Make-Video($person) {
-    $cmd = @('video')
-    if ($person) {
-        $name = Read-Host 'Whose video? Type the name exactly as on the People page'
-        if (-not $name) { return }
-        $cmd += @('--person', $name)
-    } else {
-        $title = Read-Host 'Title for the opening card (press Enter for "Our Family")'
-        if (-not $title) { $title = 'Our Family' }
-        $cmd += @('--title', $title)
-    }
-    $extra = @()
-    $want = Read-Host 'Add music? Type Y to choose a music file, or press Enter for none'
-    if ($want -match '^[Yy]') {
-        $music = Pick-File 'Choose a music file' 'Audio|*.mp3;*.m4a;*.wav;*.aac;*.flac;*.ogg|All files|*.*'
-        if ($music) {
-            $extra = @('-v', "$(Split-Path -Parent $music):/music:ro")
-            $cmd += @('--music', "/music/$(Split-Path -Leaf $music)")
-        }
-    }
-    Run-Farchive -Command $cmd -Extra $extra
-    Say "Videos are saved in: $(Join-Path $script:Cfg.project 'library')" 'Green'
-}
-
-function Show-Menu {
-    Clear-Host
-    Say 'FAMILY ALBUM' 'Cyan'
-    Say "Scans:   $($script:Cfg.scans)"
-    Say "Results: $($script:Cfg.project)"
-    Say ''
-    Say 'Do these in order the first time:'
-    Say '  1  Analyse the scans        (finds rotation, crop and colour fixes; changes nothing)'
-    Say '  2  Review in the browser    (approve, adjust or reject each picture; name people)'
-    Say '  3  Find faces               (then name them: option 2, People tab)'
-    Say '  4  Build the library        (writes the organised pictures)'
-    Say '  5  Make the family video'
-    Say '  6  Make one person''s video'
-    Say ''
-    Say '  7  Show progress'
-    Say '  8  Open the library folder'
-    Say '  9  Change folders'
-    Say '  U  Update Family Album'
-    Say '  Q  Quit'
-    Say ''
+    return $false
 }
 
 function Main {
-    if (-not (Ensure-Docker)) { Pause-Menu; return }
-    if (-not (Load-Settings)) { if (-not (Choose-Folders)) { Pause-Menu; return } }
-    if (-not (Get-Image $false)) { Pause-Menu; return }
-    while ($true) {
-        Show-Menu
-        $choice = (Read-Host 'Type a number and press Enter').Trim().ToUpper()
-        switch ($choice) {
-            '1' { Run-Farchive -Command @('analyze'); Pause-Menu }
-            '2' { Start-Review }
-            '3' { Run-Farchive -Command @('faces'); Pause-Menu }
-            '4' { Run-Farchive -Command @('export'); Pause-Menu }
-            '5' { Make-Video $false; Pause-Menu }
-            '6' { Make-Video $true; Pause-Menu }
-            '7' { Run-Farchive -Command @('status'); Pause-Menu }
-            '8' {
-                $lib = Join-Path $script:Cfg.project 'library'
-                if (Test-Path -LiteralPath $lib) { Start-Process explorer.exe $lib } else { Say 'No library yet. Run option 4 first.' 'Yellow'; Pause-Menu }
-            }
-            '9' { [void](Choose-Folders); Pause-Menu }
-            'U' { [void](Get-Image $true); Pause-Menu }
-            'Q' { return }
-            default { }
-        }
+    Say 'FAMILY ALBUM' 'Cyan'
+    if (-not (Ensure-Docker)) { Pause-End; return }
+    & docker rm -f 'familyalbum-review' *> $null      # left over from the earlier menu version
+
+    $state = Box-State
+    if ($Change -or -not (Load-Settings)) {
+        if (-not (Choose-Folders)) { Pause-End; return }
+        if ($state -ne 'missing') { & docker rm -f $Box *> $null }
+        $state = 'missing'
     }
+
+    if ($state -eq 'missing') {
+        if (-not (Get-Image)) { Pause-End; return }
+        Say 'Starting Family Album...' 'Cyan'
+        if (-not (Start-Box)) { Say 'Docker could not start it. The message above says why.' 'Yellow'; Pause-End; return }
+    } elseif ($state -ne 'running') {
+        Say 'Starting Family Album...' 'Cyan'
+        & docker start $Box | Out-Null
+    }
+
+    if (-not (Wait-App)) {
+        Say 'Family Album did not come up. Its last messages:' 'Yellow'
+        & docker logs --tail 40 $Box
+        Pause-End
+        return
+    }
+    Start-Process "http://localhost:$Port"
+    Say ''
+    Say "Family Album is open in your browser: http://localhost:$Port" 'Green'
+    Say "Scans:   $($script:Cfg.scans)"
+    Say "Results: $($script:Cfg.project)"
+    Say ''
+    Say 'It keeps running in Docker. In Docker Desktop, under Containers, "family-album" has Stop, Start and Logs.'
+    Say 'This window can be closed.'
+    Start-Sleep -Seconds 8
 }
 
 if ($MyInvocation.InvocationName -ne '.') { Main }

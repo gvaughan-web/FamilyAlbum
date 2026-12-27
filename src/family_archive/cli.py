@@ -3,11 +3,12 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 import shutil
 from collections import Counter
 from pathlib import Path
 
-from .project import ATTENTION, Project
+from .project import ATTENTION, Project, throttled
 
 
 def main(argv=None) -> None:
@@ -27,7 +28,7 @@ def main(argv=None) -> None:
     p.add_argument("--no-faces", action="store_true", help="skip face-based rotation check (faster)")
     p.add_argument("--force", action="store_true", help="re-analyse everything and discard past decisions")
 
-    p = cmd("review", "open the review screen in your browser")
+    p = cmd("review", "start the web app (aliases: serve, app)")
     p.add_argument("--port", type=int, default=8765)
     p.add_argument("--no-browser", action="store_true")
     p.add_argument("--host", default=os.environ.get("FARCHIVE_HOST", "127.0.0.1"),
@@ -55,6 +56,9 @@ def main(argv=None) -> None:
 
     cmd("status", "show progress")
 
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in ("serve", "app"):
+        argv[0] = "review"
     a = ap.parse_args(argv)
     if a.cmd == "init":
         proj = Project.create(a.project, a.source, a.output)
@@ -68,7 +72,7 @@ def main(argv=None) -> None:
     proj = Project(a.project)
     if a.cmd == "analyze":
         from .analyze import analyze
-        c = analyze(proj, use_faces=not a.no_faces, force=a.force)
+        c = analyze(proj, use_faces=not a.no_faces, force=a.force, progress=throttled())
         print(f"Done: {c['new']} analysed, {c['skipped']} already done, {c['failed']} unreadable.")
         print("Next: farchive review")
     elif a.cmd == "review":
@@ -76,14 +80,14 @@ def main(argv=None) -> None:
         serve(proj, a.port, not a.no_browser, a.host)
     elif a.cmd == "faces":
         from .faces import scan_faces
-        n = scan_faces(proj)
+        n = scan_faces(proj, progress=throttled(every=25))
         print(f"Done: {n} new faces. Name people in `farchive review` → People.")
     elif a.cmd == "dates":
         from .dates import estimate_years
         print(f"Updated the estimated year of {estimate_years(proj)} pictures.")
     elif a.cmd == "export":
         from .export import export
-        c = export(proj, a.format, a.layout, a.quality)
+        c = export(proj, a.format, a.layout, a.quality, progress=throttled())
         print(f"Done: {c['written']} written, {c['unchanged']} unchanged, {c['failed']} failed → {proj.output}")
         if not c["exiftool"]:
             print("Tip: install exiftool to stamp years and names into the files.")
@@ -94,7 +98,7 @@ def main(argv=None) -> None:
         default = f"{a.person} through the years.mp4" if a.person else "family.mp4"
         out = build_video(proj, a.out or proj.output / default, person=a.person, seconds=a.seconds,
                           size=(w, h), title=a.title, music=a.music, font=a.font,
-                          limit=a.limit, years=years)
+                          limit=a.limit, years=years, progress=throttled(every=10))
         print(f"Video: {out}")
     elif a.cmd == "status":
         items = proj.items()

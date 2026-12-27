@@ -85,8 +85,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str = "date", quality: int =
             continue
         rows.append([it["relpath"], str(dest.relative_to(proj.output)), it["status"],
                      year or "", year_src, "; ".join(people), json.dumps(it["recipe"])])
-        if n % 20 == 0 or n == len(items):
-            progress(f"  exported {n}/{len(items)}")
+        progress(f"exported {n}/{len(items)}")
     # remove library copies of pictures that are no longer approved
     for it in proj.items(("pending", "excluded")):
         prev = it.get("exported") or {}

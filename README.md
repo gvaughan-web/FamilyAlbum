@@ -20,52 +20,40 @@ Windows: `winget install Python.Python.3.12 Gyan.FFmpeg OliverBetz.ExifTool Git.
 
 The Python libraries are installed automatically in the next step: OpenCV (image work), Pillow (colour profiles, titles), Flask (review screen), SciPy (grouping faces), and uniface + ONNX Runtime (face detection, recognition and age estimate).
 
-## Windows: double-click, nothing to type
+## Run it as an app (Docker)
+
+Family Album runs as one container and you use it in your browser at <http://localhost:8765>. The Home page has a card for each step with a button, a progress bar, a time estimate, a Stop button and an activity log. Photos and People are the review screens.
+
+### Windows: double-click
 
 1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/).
 2. Download this repository (green **Code** button, **Download ZIP**) and unzip it, or clone it.
-3. Double-click **Family Album.bat**.
+3. Double-click **Family Album.bat**. The first time, pick your scans folder and an empty results folder. The app opens in your browser.
 
-The first time, it asks you to pick your scans folder and an empty results folder, then downloads the program. After that you get a numbered menu: analyse, review, find faces, build the library, make the videos. If Windows shows a blue "Windows protected your PC" box, choose **More info**, then **Run anyway**.
+From then on the container is listed in Docker Desktop under **Containers** as **family-album**:
 
-## Run with Docker (Windows, Mac or Linux)
+- **Logs** shows everything the app does, with timestamps.
+- **Stop** shuts it down; **Start** (or the .bat) brings it back. Long tasks pick up where they left off when you run them again.
+- It starts with Docker Desktop unless you stopped it yourself.
 
-With Docker you install nothing else: Python, ffmpeg, exiftool and the libraries are all inside the image.
+Double-click **Family Album - change folders or update.bat** to point it at different folders or fetch the newest version. If Windows shows a blue "Windows protected your PC" box, choose **More info**, then **Run anyway**.
 
-1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) and start it. Install Git too (`winget install Git.Git`), or download this repository as a ZIP from GitHub.
-2. Get the code and create your settings file. In PowerShell:
+### Mac, Linux, or by hand
 
-   ```powershell
-   git clone https://github.com/gvaughan-web/FamilyAlbum.git
-   cd FamilyAlbum
-   copy .env.example .env
-   notepad .env
-   ```
-
-   Set `SCANS_DIR` to the folder holding your scans and `PROJECT_DIR` to an empty folder outside it, for example `C:/Users/you/FamilyArchive`. Create that folder first.
-3. Build the image (a few minutes, once): `docker compose build`
-
-Then the same workflow, run from the `FamilyAlbum` folder:
-
-```powershell
-docker compose run --rm farchive analyze        # 1. propose fixes (first run downloads the face models)
-docker compose up review                        # 2. review at http://localhost:8765  (Ctrl+C to stop)
-docker compose run --rm farchive faces          # 3. group faces, then name them on the People tab
-docker compose run --rm farchive export         # 4. write the library
-docker compose run --rm farchive video --title "Our Family"
-docker compose run --rm farchive video --person "Grandma Rose"
-docker compose run --rm farchive status
+```bash
+cp .env.example .env        # then set SCANS_DIR and PROJECT_DIR in it
+docker compose up -d        # start;  open http://localhost:8765
+docker compose logs -f      # watch what it is doing
+docker compose down         # stop and remove (scans, decisions and library are kept)
 ```
 
-Notes for Docker:
+Notes:
 
-- The project is created automatically on the first command; you do not run `init`.
-- Your scans are mounted read-only, so the container cannot change them even by accident.
-- The library and videos appear in `PROJECT_DIR\library` on your PC.
-- Inside the container your folders are `/scans` and `/project`. To add music, copy the file into `PROJECT_DIR` and pass `--music /project/song.mp3`.
-- The review screen is published to this computer only (`127.0.0.1`).
-- After `git pull`, run `docker compose build` again to pick up changes.
-- Processing runs on the CPU. On Windows, folders on the C: drive are slower to read from a container than native files; a large first `analyze` can simply be left running, and it resumes where it stopped if interrupted.
+- Your scans are mounted read-only, so the container cannot change them.
+- The library and videos appear in the results folder under `library`.
+- For video music, put audio files in a `music` folder inside the results folder; they then appear in the Music list.
+- The app is published to this computer only (`127.0.0.1`).
+- Command line use still works: `docker exec -it family-album farchive status`.
 
 ## Set up without Docker (once)
 
