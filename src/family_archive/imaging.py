@@ -64,11 +64,14 @@ def make_proxy(path: str | Path, dst: str | Path, max_side: int = 1600) -> tuple
 
     Returns (width, height, bit depth) of the original.
     """
-    img = load_image(path)
+    return write_proxy(load_image(path), dst, icc_profile(path), max_side)
+
+
+def write_proxy(img: np.ndarray, dst: str | Path, prof: bytes | None = None, max_side: int = 1600) -> tuple[int, int, int]:
+    """Same as make_proxy for an image already in memory (a whole scan, or one picture cut from a page)."""
     h, w = img.shape[:2]
     bits = 16 if img.dtype == np.uint16 else 8
     small = to_8bit(resize_max(img, max_side))
-    prof = icc_profile(path)
     if prof and Image is not None:
         try:  # convert wide-gamut scans (e.g. Adobe RGB) to sRGB for correct screen colour
             pil = Image.fromarray(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))

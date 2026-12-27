@@ -2,7 +2,7 @@ name: Docker image
 
 on:
   push:
-    branches: [main, crop-real-scans]
+    branches: [main, album-pages]
   workflow_dispatch:
 
 permissions:

@@ -129,7 +129,12 @@ def _timeline(proj, w, h, fps, seconds, title, font, limit, years):
         if kind == "card":
             return Slide(_card(payload, w, h, font), frames)
         y, src = final_year(payload)
-        cap = _text_layer(("c. " if src == "estimated" else "") + str(y), h // 22, font) if y else None
+        label = (("c. " if src == "estimated" else "") + str(y)) if y else ""
+        note = (payload.get("caption") or "").replace(" / ", ", ")
+        if note:
+            note = note if len(note) <= 64 else note[:61].rstrip() + "..."
+            label = note if (not y or str(y) in note) else f"{note}  ({label})"
+        cap = _text_layer(label, h // 22, font) if label else None
         cw, ch = int(w * 1.08), int(h * 1.08)
         return Slide(_canvas(_picture(proj, payload), cw, ch), frames,
                      (1.0, 1.08) if k % 2 else (1.08, 1.0), cap)

@@ -27,6 +27,8 @@ def main(argv=None) -> None:
     p = cmd("analyze", "propose rotation, crop and enhancement for every scan")
     p.add_argument("--no-faces", action="store_true", help="skip face-based rotation check (faster)")
     p.add_argument("--force", action="store_true", help="re-analyse everything and discard past decisions")
+    p.add_argument("--pages", choices=["auto", "always", "never"], default="auto",
+                   help="split album pages into their pictures: auto = patterned album paper only")
 
     p = cmd("review", "start the web app (aliases: serve, app)")
     p.add_argument("--port", type=int, default=8765)
@@ -72,8 +74,9 @@ def main(argv=None) -> None:
     proj = Project(a.project)
     if a.cmd == "analyze":
         from .analyze import analyze
-        c = analyze(proj, use_faces=not a.no_faces, force=a.force, progress=throttled())
-        print(f"Done: {c['new']} analysed, {c['improved']} re-checked, {c['skipped']} already done, {c['failed']} unreadable.")
+        c = analyze(proj, use_faces=not a.no_faces, force=a.force, progress=throttled(), pages=a.pages)
+        print(f"Done: {c['new']} analysed, {c['improved']} re-checked, {c['skipped']} already done, "
+              f"{c['failed']} unreadable, {c['pages']} album pages split.")
         print("Next: farchive review")
     elif a.cmd == "review":
         from .web import serve

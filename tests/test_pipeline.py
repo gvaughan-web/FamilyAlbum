@@ -143,3 +143,54 @@ def test_backlight_with_holder_rim_and_dark_picture_edge():
     assert angle == 0.0
     assert abs(crop[0] - 140 / w) < 0.02 and abs(crop[1] - 80 / h) < 0.02
     assert abs(crop[2] - (w - 110) / w) < 0.02 and crop[3] == 1.0
+
+
+def _album_page():
+    """A patterned album page (regular faint dots) holding three prints, one with a white border."""
+    h, w = 2000, 1500
+    page = np.full((h, w, 3), (236, 247, 250), np.uint8)             # cream paper (BGR)
+    for y in range(8, h, 20):
+        for x in range(8 + (y // 20 % 2) * 8, w, 17):
+            cv2.circle(page, (x, y), 4, (205, 232, 244), -1)          # slightly yellower dots
+    page = cv2.GaussianBlur(page, (0, 0), 1.2)
+    boxes = [(200, 120, 1100, 900), (120, 1150, 700, 1750), (860, 1200, 1400, 1700)]
+    for k, (x0, y0, x1, y1) in enumerate(boxes):
+        if k == 1:
+            page[y0:y1, x0:x1] = 252                                  # white print border
+            x0, y0, x1, y1 = x0 + 30, y0 + 30, x1 - 30, y1 - 30
+        page[y0:y1, x0:x1] = _grain(y1 - y0, x1 - x0, (90, 110, 120), 20 + k)
+    return page, boxes
+
+
+def test_album_page_is_split_into_its_prints():
+    from family_archive.pages import extract_region, looks_patterned, split_page
+    page, boxes = _album_page()
+    assert looks_patterned(page)
+    assert not looks_patterned(_grain(1200, 1600, (90, 110, 120), 3))  # an ordinary picture is left alone
+    parts = split_page(page, read_captions=False)
+    assert parts is not None and len(parts) == 3
+    for part, (x0, y0, x1, y1) in zip(parts, boxes):
+        cx, cy, rw, rh, _ = part["region"]
+        assert abs(cx - (x0 + x1) / 2) < 30 and abs(cy - (y0 + y1) / 2) < 30
+        assert abs(rw - (x1 - x0)) < 60 and abs(rh - (y1 - y0)) < 60
+        assert extract_region(page, part["region"]).shape[0] > 400
+
+
+def test_album_page_items_and_export(tmp_path):
+    src = tmp_path / "scans" / "1955 Album"
+    src.mkdir(parents=True)
+    page, _ = _album_page()
+    cv2.imwrite(str(src / "page1.png"), page)
+    proj = Project.create(tmp_path / "proj", tmp_path / "scans")
+    c = analyze(proj, use_faces=False, progress=lambda *_: None)
+    assert c["pages"] == 1 and c["new"] == 3
+    items = proj.items()
+    assert [i.get("kind") for i in items] == ["page", "part", "part", "part"]
+    assert items[0]["status"] == "excluded" and all(i["status"] == "pending" for i in items[1:])
+    for it in items[1:]:
+        it["status"] = "approved"
+        proj.put(it)
+    assert export(proj, progress=lambda *_: None)["written"] == 3
+    assert sorted(p.name for p in (proj.output / "1950s" / "1955").iterdir()) == [
+        "1955_page1_01.jpg", "1955_page1_02.jpg", "1955_page1_03.jpg"]
+    assert analyze(proj, use_faces=False, progress=lambda *_: None)["skipped"] == 1   # nothing redone
