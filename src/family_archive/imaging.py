@@ -128,11 +128,13 @@ def recipe_flip(recipe: dict) -> dict:
     return r
 
 
-def _background(small: np.ndarray) -> np.ndarray:
-    """Mask of scanner background: smooth, featureless areas that reach the edge of the scan.
+def _classes(small: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-pixel guesses at scanner background: (bright, dark, border-coloured).
 
-    Three kinds are recognised: backlight or a white lid (bright), a slide mount or
-    film holder (dark), and any plain-coloured border (matched by colour).
+    bright  backlight or a white lid: near the brightest level, nearly neutral, featureless
+    dark    slide mount or film holder: near black, featureless
+    border  same colour as a plain strip along the edge of the scan (any colour)
+    Parts of the picture can match too (sky, deep shadow); callers decide by shape.
     """
     h, w = small.shape[:2]
     blur = cv2.GaussianBlur(small, (5, 5), 0)
@@ -143,7 +145,7 @@ def _background(small: np.ndarray) -> np.ndarray:
     white = max(float(np.percentile(hi, 99.5)), 60.0)
     bright = (hi >= 0.84 * white) & (lo >= 0.6 * hi) & (rough < 3.0)
     dark = (hi <= max(38.0, 0.2 * white)) & (rough < 4.0)
-    cand = bright | dark
+    border = np.zeros((h, w), bool)
     t = max(4, round(min(h, w) * 0.012))
     b16 = blur.astype(np.int16)
     strips = [b16[:t].reshape(-1, 3), b16[-t:].reshape(-1, 3), b16[:, :t].reshape(-1, 3), b16[:, -t:].reshape(-1, 3)]
@@ -151,69 +153,80 @@ def _background(small: np.ndarray) -> np.ndarray:
     if plain:
         allp = np.concatenate(plain)
         spread = max(float(allp.std(axis=0).max()), 1.0)
-        cand |= np.abs(b16 - np.median(allp, axis=0)).max(axis=2) <= max(22.0, 5 * spread)
-    cand = cv2.morphologyEx(cand.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
-    n, labels = cv2.connectedComponents(cand, connectivity=4)
-    edge = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
-    return np.isin(labels, edge[edge > 0])
+        border = np.abs(b16 - np.median(allp, axis=0)).max(axis=2) <= max(22.0, 5 * spread)
+    return bright, dark, border
+
+
+def _peel(bright: np.ndarray, dark: np.ndarray) -> list[int]:
+    """Trim background bands side by side. Returns [x0, y0, x1, y1] in pixels.
+
+    Works from each edge inwards: lines that are almost entirely background are
+    a band, and the band counts only if it stops at a sharp straight edge
+    (bright background giving way to picture, or mount-black giving way to
+    picture). That is what separates a film holder from a white sky.
+    """
+    h, w = bright.shape
+    box = [0, 0, w, h]
+
+    def depth(fb: np.ndarray, fd: np.ndarray) -> int:
+        n = len(fb)
+        ok = np.maximum(fb, fd) >= 0.9          # a line that is nearly all one kind of background
+        k, gap, tail = max(4, round(n * 0.02)), 2, max(3, round(n * 0.01))
+        best = 0
+        good = np.cumsum(fb + fd >= 0.92)       # holder rims mix both kinds; they may sit inside a band
+        for d in range(max(3, round(n * 0.012)), int(n * 0.45)):
+            if not ok[d - 1] or good[d - 1] < 0.7 * d:
+                continue
+            after_b, after_d = fb[d + gap:d + gap + k].mean(), fd[d + gap:d + gap + k].mean()
+            end_b, end_d = fb[max(0, d - tail):d].mean(), fd[max(0, d - tail):d].mean()
+            # bands on the neighbouring sides lift every line a little, so judge the drop, not the level
+            if (end_b >= 0.6 and after_b <= max(0.35, end_b - 0.45)) or \
+               (end_d >= 0.6 and after_d <= 0.65 and after_b <= 0.35):
+                best = d
+        return best
+
+    for _ in range(3):
+        changed = False
+        for side in range(4):
+            x0, y0, x1, y1 = box
+            b, d = bright[y0:y1, x0:x1], dark[y0:y1, x0:x1]
+            if b.shape[0] < 20 or b.shape[1] < 20:
+                return [0, 0, w, h]
+            axis = 0 if side in (0, 2) else 1          # left/right look at columns, top/bottom at rows
+            fb, fd = b.mean(axis=axis), d.mean(axis=axis)
+            if side >= 2:
+                fb, fd = fb[::-1], fd[::-1]
+            n = depth(fb, fd)
+            if n:
+                box[side] += n if side < 2 else -n
+                changed = True
+        if not changed:
+            break
+    return box
 
 
 def detect_crop(img: np.ndarray) -> tuple[float, list[float], list[str]]:
     """Find the picture inside the scanner background.
 
     Returns (straighten angle, crop box as fractions, flags). Works on the
-    unrotated scan. A side is only trimmed when the background there ends in a
-    clean straight edge, so a white sky or a dark night scene is left alone.
+    unrotated scan. Two methods:
+      1. a complete, solid rectangle with background all round it (prints on
+         a flatbed, mounted slides): cropped and straightened;
+      2. otherwise peel background bands off each side (film in a holder,
+         pictures sitting off-centre on a light source).
     """
     none = (0.0, [0.0, 0.0, 1.0, 1.0], [])
     small = to_8bit(resize_max(img, 900))
     h, w = small.shape[:2]
-    content = (~_background(small)).astype(np.uint8)
-    k = max(3, round(min(h, w) * 0.02)) | 1
-    content = cv2.morphologyEx(content, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))     # drop holder tabs, dust
-    content = cv2.morphologyEx(content, cv2.MORPH_CLOSE, np.ones((k * 3, k * 3), np.uint8))
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(content, 8)
-    if n < 2:
-        return none
-    big = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
-    if stats[big, cv2.CC_STAT_AREA] < 0.05 * h * w:
-        return none
-    keep = [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] > 0.25 * stats[big, cv2.CC_STAT_AREA]]
-    pic = np.isin(labels, keep).astype(np.uint8)
-    pts = cv2.findNonZero(pic)
-    box = cv2.boxPoints(cv2.minAreaRect(pts))
-    edges = [(box[(i + 1) % 4] - box[i]) for i in range(4)]
-    long_edge = max(edges, key=lambda e: float(np.hypot(*e)))
-    tilt = np.degrees(np.arctan2(long_edge[1], long_edge[0]))
-    tilt = (tilt + 45) % 90 - 45  # deviation from the nearest axis, clockwise on screen
-    x, y, bw, bh = cv2.boundingRect(pts)
-    touches = x <= 2 or y <= 2 or x + bw >= w - 2 or y + bh >= h - 2
-    if abs(tilt) < 0.25 or abs(tilt) > 8 or touches:
-        # a picture running off the scan has no reliable tilt: use a plain box
-        box = np.array([[x, y], [x + bw, y], [x + bw, y + bh], [x, y + bh]], np.float32)
+    bright, dark, border = _classes(small)
+    found = _tilted_rect(bright | dark | border, w, h)
+    if found is not None:
+        tilt, (x0, y0, x1, y1) = found
+    else:
         tilt = 0.0
-    m = cv2.getRotationMatrix2D((w / 2, h / 2), tilt, 1.0)
-    rb = (m[:, :2] @ box.T).T + m[:, 2]
-    xs, ys = np.sort(rb[:, 0]), np.sort(rb[:, 1])
-    sides = [(xs[0] + xs[1]) / 2, (ys[0] + ys[1]) / 2, (xs[2] + xs[3]) / 2, (ys[2] + ys[3]) / 2]
-    x0, y0, x1, y1 = [int(round(v)) for v in sides]
-    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
-    if x1 - x0 < 0.05 * w or y1 - y0 < 0.05 * h:
-        return none
-    # each trimmed side must be a clean edge: picture just inside, background just outside
-    flat = cv2.warpAffine(pic, m, (w, h), flags=cv2.INTER_NEAREST) if tilt else pic
-    d = max(3, round(min(h, w) * 0.02))
-
-    def clean(inside, outside):
-        return inside.size and outside.size and inside.mean() >= 0.7 and outside.mean() <= 0.3
-    if x0 > 0.012 * w and not clean(flat[y0:y1, x0 + 2:x0 + 2 + d], flat[y0:y1, max(0, x0 - 2 - d):x0 - 2]):
-        x0 = 0
-    if y0 > 0.012 * h and not clean(flat[y0 + 2:y0 + 2 + d, x0:x1], flat[max(0, y0 - 2 - d):y0 - 2, x0:x1]):
-        y0 = 0
-    if w - x1 > 0.012 * w and not clean(flat[y0:y1, x1 - 2 - d:x1 - 2], flat[y0:y1, x1 + 2:x1 + 2 + d]):
-        x1 = w
-    if h - y1 > 0.012 * h and not clean(flat[y1 - 2 - d:y1 - 2, x0:x1], flat[y1 + 2:y1 + 2 + d, x0:x1]):
-        y1 = h
+        x0, y0, x1, y1 = _peel(bright | (border & ~dark), dark)
+        if [x0, y0, x1, y1] == [0, 0, w, h]:
+            return none
     inset = 0.006 * max(h, w) + (2 if tilt else 0)
     crop = [(x0 + inset) / w if x0 > 0 else 0.0, (y0 + inset) / h if y0 > 0 else 0.0,
             (x1 - inset) / w if x1 < w else 1.0, (y1 - inset) / h if y1 < h else 1.0]
@@ -225,6 +238,42 @@ def detect_crop(img: np.ndarray) -> tuple[float, list[float], list[str]]:
     if cw * ch < 0.35:
         flags.append("big_crop")
     return round(float(tilt), 2), [round(c, 4) for c in crop], flags
+
+
+def _tilted_rect(cand: np.ndarray, w: int, h: int):
+    """A solid rectangular picture surrounded by background that reaches the scan edge: (tilt, box)."""
+    cand = cv2.morphologyEx(cand.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    n, labels = cv2.connectedComponents(cand, connectivity=4)
+    edge = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
+    content = (~np.isin(labels, edge[edge > 0])).astype(np.uint8)
+    k = max(3, round(min(h, w) * 0.02)) | 1
+    content = cv2.morphologyEx(content, cv2.MORPH_OPEN, np.ones((k, k), np.uint8))
+    content = cv2.morphologyEx(content, cv2.MORPH_CLOSE, np.ones((k * 3, k * 3), np.uint8))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(content, 8)
+    if n < 2:
+        return None
+    big = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))
+    area = stats[big, cv2.CC_STAT_AREA]
+    pts = cv2.findNonZero((labels == big).astype(np.uint8))
+    rect = cv2.minAreaRect(pts)
+    x, y, bw, bh = cv2.boundingRect(pts)
+    touches = x <= 2 or y <= 2 or x + bw >= w - 2 or y + bh >= h - 2
+    if area < 0.05 * h * w or touches or area < 0.9 * rect[1][0] * rect[1][1]:
+        return None        # not a clean, complete rectangle: do not guess
+    box = cv2.boxPoints(rect)
+    edges = [(box[(i + 1) % 4] - box[i]) for i in range(4)]
+    long_edge = max(edges, key=lambda e: float(np.hypot(*e)))
+    tilt = np.degrees(np.arctan2(long_edge[1], long_edge[0]))
+    tilt = (tilt + 45) % 90 - 45  # deviation from the nearest axis, clockwise on screen
+    if abs(tilt) < 0.25 or abs(tilt) > 8:
+        box = np.array([[x, y], [x + bw, y], [x + bw, y + bh], [x, y + bh]], np.float32)
+        tilt = 0.0
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), tilt, 1.0)
+    rb = (m[:, :2] @ box.T).T + m[:, 2]
+    xs, ys = np.sort(rb[:, 0]), np.sort(rb[:, 1])
+    sides = [(xs[0] + xs[1]) / 2, (ys[0] + ys[1]) / 2, (xs[2] + xs[3]) / 2, (ys[2] + ys[3]) / 2]
+    x0, y0, x1, y1 = [int(round(v)) for v in sides]
+    return float(tilt), (max(0, x0), max(0, y0), min(w, x1), min(h, y1))
 
 
 # ---------------------------------------------------------------- enhancement

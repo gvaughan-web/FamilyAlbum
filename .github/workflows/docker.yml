@@ -2,7 +2,7 @@ name: Docker image
 
 on:
   push:
-    branches: [main, web-app]
+    branches: [main, crop-real-scans]
   workflow_dispatch:
 
 permissions:
