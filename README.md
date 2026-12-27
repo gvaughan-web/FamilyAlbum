@@ -20,6 +20,14 @@ Windows: `winget install Python.Python.3.12 Gyan.FFmpeg OliverBetz.ExifTool Git.
 
 The Python libraries are installed automatically in the next step: OpenCV (image work), Pillow (colour profiles, titles), Flask (review screen), SciPy (grouping faces), and uniface + ONNX Runtime (face detection, recognition and age estimate).
 
+## Windows: double-click, nothing to type
+
+1. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/).
+2. Download this repository (green **Code** button, **Download ZIP**) and unzip it, or clone it.
+3. Double-click **Family Album.bat**.
+
+The first time, it asks you to pick your scans folder and an empty results folder, then downloads the program. After that you get a numbered menu: analyse, review, find faces, build the library, make the videos. If Windows shows a blue "Windows protected your PC" box, choose **More info**, then **Run anyway**.
+
 ## Run with Docker (Windows, Mac or Linux)
 
 With Docker you install nothing else: Python, ffmpeg, exiftool and the libraries are all inside the image.
