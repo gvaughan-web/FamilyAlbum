@@ -132,6 +132,14 @@ Keys: `A` approve, `O` keep original, `X` leave out, `R` / `Shift+R` turn, `F` m
 
 Changing anything on an approved picture puts it back in "to review" until you approve again.
 
+### Fixing a split, re-running, and learning
+
+- **Split into pictures / Change the split.** On any scan, drag a box around each picture on the left-hand image and press **Save split**. Each box becomes its own picture; a box that matches an earlier picture keeps its caption and year. **Find automatically** runs the automatic splitter again; saving with no boxes makes the scan one picture again. A split you drew by hand is never redone automatically. From a picture cut from a page, **Open its page** takes you to the page.
+- **Re-run auto.** Runs the automatic crop, rotation check and enhancement on that one picture again, for example after changing a split or after an update.
+- **Note.** Type what was wrong with a proposal; notes go into the correction report.
+- **Learning.** The detection rules are fixed code, so they do not change on their own. What adapts is your preferences: when you adjust proposals and approve them, the tool works out your usual enhancement strength (and whether you keep the colour and contrast fixes) and whether you trim crops tighter or looser, once there are at least five similar changes. New proposals use them, and unreviewed pictures pick them up the next time you press Analyse. The Home page shows what has been learned.
+- **Correction report.** **Save correction report** on the Home page writes a zip into the `feedback` folder of your results folder: every proposal you had to change (before and after), your notes, hand-made splits, and small copies of up to 80 of those pictures. It stays on your computer unless you send it; it is the material needed to improve the detection rules in a later version.
+
 ### People and dates
 
 `farchive faces` groups faces that look alike. On the People page:

@@ -49,6 +49,7 @@ class Project:
             CREATE TABLE IF NOT EXISTS faces(id INTEGER PRIMARY KEY, item TEXT, data TEXT,
                                              emb BLOB, cluster INTEGER, person TEXT);
             CREATE TABLE IF NOT EXISTS people(name TEXT PRIMARY KEY, birth_year INTEGER);
+            CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
             CREATE INDEX IF NOT EXISTS faces_item ON faces(item);
         """)
 
@@ -100,6 +101,17 @@ class Project:
             self.db.execute("INSERT INTO items(id, relpath, status, data) VALUES(?,?,?,?) "
                             "ON CONFLICT(id) DO UPDATE SET status=excluded.status, data=excluded.data",
                             (item["id"], item["relpath"], item["status"], json.dumps(data)))
+            self.db.commit()
+
+    def get_meta(self, key: str, default=None):
+        with self.lock:
+            row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return json.loads(row[0]) if row else default
+
+    def set_meta(self, key: str, value) -> None:
+        with self.lock:
+            self.db.execute("INSERT INTO meta(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET "
+                            "value=excluded.value", (key, json.dumps(value)))
             self.db.commit()
 
     def delete(self, iid: str) -> None:
