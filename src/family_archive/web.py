@@ -16,6 +16,7 @@ from .dates import estimate_years
 from .analyze import ANALYSIS_VERSION
 from .faces import SPLIT, clusters_view
 from .jobs import Jobs, log
+from .pages import caption_year
 from .imaging import apply_geometry, apply_recipe, load_image, recipe_flip, recipe_rotate, resize_max
 from . import __version__
 from .project import ATTENTION, STATUSES, Project, final_year
@@ -48,6 +49,7 @@ def _public(it: dict) -> dict:
             "attention": bool(ATTENTION & set(it.get("flags", []))),
             "edited": it["recipe"] != it["proposed"],
             "year": year, "year_from": src, "year_user": it.get("year_user"),
+            "caption": it.get("caption") or "", "kind": it.get("kind") or "", "parts": it.get("parts"),
             "w": it.get("w"), "h": it.get("h"), "bits": it.get("bits")}
 
 
@@ -151,6 +153,12 @@ def create_app(proj: Project) -> Flask:
                 r["enhance"] = e
         if body.get("status") in STATUSES:
             it["status"] = body["status"]
+        if "caption" in body:
+            it["caption"] = " ".join(str(body["caption"]).split())[:300]
+            it["caption_edited"] = True
+            year = caption_year(it["caption"])
+            if year and (it.get("year_from") == "caption" or not it.get("year_hint")):
+                it["year_hint"], it["year_from"] = year, "caption"
         if "year_user" in body:
             y = body["year_user"]
             it["year_user"] = int(y) if y and 1820 <= int(y) <= 2100 else None

@@ -105,7 +105,8 @@
     <h3>Analyse the scans</h3>
     <p class="dim">Looks at every scan and proposes rotation, straightening, crop and colour fixes. Changes nothing. Run it again whenever you add scans.</p>
     <p id="s1" class="stat"></p>
-    <label><input type="checkbox" id="optFaces" checked> Check which way up using faces (recommended, slower)</label>
+    <label><input type="checkbox" id="optFaces" checked> Check which way up using faces (recommended, slower)</label><br>
+    <label><input type="checkbox" id="optPages" checked> Split album pages into separate pictures and read their captions</label>
     </div><div class="act"><button class="ok job" id="runAnalyze">Analyse scans</button></div></div>
 
   <div class="step"><span class="num">2</span><div class="body">
@@ -186,6 +187,7 @@
     <label>Enhance <input type="range" id="strength" min="0" max="1" step="0.05"><span id="strengthV"></span></label>
     <label><input type="checkbox" id="color"> Colour &amp; fading</label>
     <label><input type="checkbox" id="contrast"> Contrast</label>
+    <label>Caption <input id="caption" size="34" placeholder="none" maxlength="300"></label>
     <label>Year <input type="number" id="year" min="1820" max="2100" placeholder="unknown"></label>
     <span id="yearFrom" class="dim"></span>
     <button id="reset" title="Back to the automatic proposal">Reset</button>
@@ -202,7 +204,8 @@ const $ = id => document.getElementById(id);
 let items = [], shown = [], cur = -1, cropping = false, crop = null, bust = 0, page = 0;
 const PAGE = 120;   // cards drawn at a time: keeps the grid quick with thousands of pictures
 const FLAG_TEXT = { orientation_uncertain:'Not sure which way up', big_crop:'Large crop', strong_color_fix:'Strong colour change',
-                    no_faces:'No faces: rotation not checked', rotated:'Auto-rotated' };
+                    no_faces:'No faces: rotation not checked', rotated:'Auto-rotated',
+                    album_page:'Album page: its pictures are separate items' };
 const api = (url, body) => fetch(url, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {}).then(r => r.json());
 
 async function load() {
@@ -224,7 +227,7 @@ function card(it, i) {
   const d = document.createElement('div'); d.className = 'card';
   d.innerHTML = `<img loading="lazy" decoding="async" src="/img/${it.id}/after?s=360&v=${it.rev}" alt=""><div class="meta">
     <span class="dot ${it.status} ${it.attention ? 'attention' : ''}"></span><span class="name"></span><span>${it.year || ''}</span></div>`;
-  d.querySelector('.name').textContent = it.relpath.split('/').pop(); d.title = it.relpath;
+  d.querySelector('.name').textContent = it.caption || it.relpath.split('/').pop(); d.title = it.relpath + (it.caption ? '\n' + it.caption : '');
   d.onclick = () => open(i);
   return d;
 }
@@ -264,10 +267,11 @@ function show() {
   if (nx) { new Image().src = `/img/${nx.id}/before?v=${nx.rev}`; new Image().src = `/img/${nx.id}/after?v=${nx.rev}`; }
   $('afterLabel').textContent = it.status === 'original' ? 'Keeping the original scan' : it.status === 'approved' ? 'Approved' : it.status === 'excluded' ? 'Left out' : (it.edited ? 'Your adjustment' : 'Proposed');
   $('title').textContent = `${cur + 1} / ${shown.length} · ${it.relpath}`;
-  $('flags').innerHTML = it.flags.map(f => `<span class="${['no_faces','rotated'].includes(f) ? 'info' : ''}">${FLAG_TEXT[f] || f}</span>`).join('');
+  $('flags').innerHTML = it.flags.map(f => `<span class="${['no_faces','rotated','album_page'].includes(f) ? 'info' : ''}">${FLAG_TEXT[f] || f}</span>`).join('');
   $('angle').value = r.angle; $('angleV').textContent = (+r.angle).toFixed(1) + '°';
   $('strength').value = r.enhance.strength; $('strengthV').textContent = Math.round(r.enhance.strength * 100) + '%';
   $('color').checked = r.enhance.color; $('contrast').checked = r.enhance.contrast;
+  $('caption').value = it.caption || '';
   $('year').value = it.year_user || ''; $('year').placeholder = it.year || 'unknown';
   $('yearFrom').textContent = it.year && !it.year_user ? `${it.year} (${it.year_from})` : '';
   $('flip').classList.toggle('on', !!r.flip);
@@ -343,6 +347,7 @@ $('strength').oninput = () => $('strengthV').textContent = Math.round($('strengt
 const enh = () => edit({recipe:{enhance:{strength:+$('strength').value, color:$('color').checked, contrast:$('contrast').checked}}});
 $('strength').onchange = enh; $('color').onchange = enh; $('contrast').onchange = enh;
 $('year').onchange = () => send({year_user: $('year').value || null});
+$('caption').onchange = () => send({caption: $('caption').value});
 const decide = status => { if (cropping) send({recipe:{crop}}); send({status}, true); };
 $('approve').onclick = () => decide('approved');
 $('keep').onclick = () => decide('original');
@@ -435,7 +440,7 @@ async function run(kind, extra) {
   if (j.error) { $('actTitle').textContent = 'Not started'; $('actMsg').textContent = j.error; return; }
   $('actDetails').open = true; refresh(); window.scrollTo(0, 0);
 }
-$('runAnalyze').onclick = () => run('analyze', {faces: $('optFaces').checked});
+$('runAnalyze').onclick = () => run('analyze', {faces: $('optFaces').checked, pages: $('optPages').checked});
 $('runFaces').onclick = () => run('faces');
 $('runExport').onclick = () => run('export', {format: $('optFormat').value});
 $('runVideo').onclick = () => run('video', {title: $('optTitle').value, music: $('optMusic').value});

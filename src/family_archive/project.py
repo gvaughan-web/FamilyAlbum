@@ -102,6 +102,13 @@ class Project:
                             (item["id"], item["relpath"], item["status"], json.dumps(data)))
             self.db.commit()
 
+    def delete(self, iid: str) -> None:
+        with self.lock:
+            self.db.execute("DELETE FROM faces WHERE item=?", (iid,))
+            self.db.execute("DELETE FROM items WHERE id=?", (iid,))
+            self.db.commit()
+        self.proxy_path(iid).unlink(missing_ok=True)
+
     def source_files(self) -> list[Path]:
         return sorted(p for p in self.source.rglob("*")
                       if p.suffix.lower() in IMAGE_EXTS and p.is_file()
@@ -133,7 +140,22 @@ def throttled(sink=print, every: int = 20):
 
 def final_year(item: dict) -> tuple[int | None, str]:
     """Best year we have for a picture and where it came from."""
-    for key, src in (("year_user", "you"), ("year_hint", "folder/file name"), ("year_est", "estimated")):
+    hint = "caption" if item.get("year_from") == "caption" else "folder/file name"
+    for key, src in (("year_user", "you"), ("year_hint", hint), ("year_est", "estimated")):
         if item.get(key):
             return int(item[key]), src
     return None, ""
+
+
+def source_relpath(item: dict) -> str:
+    """The scan file a picture comes from. Pictures cut from an album page share their page's file."""
+    return item.get("src") or item["relpath"]
+
+
+def item_stem(item: dict) -> str:
+    """File name (no extension) for a picture's copy in the library."""
+    from pathlib import PurePosixPath
+    stem = PurePosixPath(source_relpath(item)).stem
+    if item.get("src") and "#" in item["relpath"]:
+        return f"{stem}_{int(item['relpath'].rsplit('#', 1)[1]):02d}"
+    return stem

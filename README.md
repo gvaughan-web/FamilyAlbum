@@ -13,6 +13,7 @@ Turn folders of scanned family photos and slides into a clean, organised library
 |---|---|---|
 | Python 3.11 – 3.14 | runs the tool | `brew install python@3.12` |
 | ffmpeg | encodes the video | `brew install ffmpeg` |
+| Tesseract (optional) | reads typed captions on album pages | `brew install tesseract` |
 | exiftool (optional) | writes the year and names into the library copies so Photos, digiKam, etc. sort and search them | `brew install exiftool` |
 | git | to fetch and share the code | comes with Xcode command line tools |
 
@@ -106,6 +107,15 @@ Tip: try it on one small folder first (20 to 50 scans) to see how the proposals 
 | Straighten and crop | Finds the plain scanner or slide-mount border, measures its tilt, trims to the picture | "Large crop" when more than about two thirds of the frame would go |
 | Enhancement for old pictures | Resets each colour channel's black and white point (undoes dye fading and colour casts), normalises exposure, adds mild local contrast. Black-and-white and sepia prints keep their tone | "Strong colour change" when the channels had drifted a long way |
 
+### Album pages
+
+Scan a whole album page and the analysis splits it into its separate prints. Each print becomes its own picture to review, and the page itself is kept under **Left out** so nothing is lost.
+
+- **Finding the prints.** Patterned album paper is recognised by its repeating pattern: wherever the pattern is missing, a print or caption strip is lying on the page. This finds white-bordered and pale prints as well as dark ones. Overlapping prints are separated where the outline steps.
+- **Captions.** Typed or printed caption strips are read with Tesseract and attached to the nearest print, preferring the print directly above the strip. A year in a caption ("Terry, Easter 1951") dates the picture and outranks folder names. Captions appear in the review screen, where you can correct them, in the library files' description, in `manifest.csv`, and on the video.
+- **What to check.** Captions are a best guess: a strip between two prints goes to the one above. A very pale or torn print can come out cut short; if a page splits badly, open the page under **Left out**, crop it by hand and approve it as one picture.
+- Plain (unpatterned) album paper is only split from the command line with `farchive analyze --pages always`. Untick the option on the Home page, or use `--pages never`, to treat every scan as a single picture.
+
 ### The review screen
 
 Left: the original scan. Right: the result. Controls along the bottom:
@@ -195,6 +205,7 @@ The code in this repository is MIT licensed. It relies on:
 | uniface (code) | MIT |
 | ffmpeg | LGPL/GPL (separate program) |
 | ExifTool | Artistic/GPL (separate program) |
+| Tesseract | Apache-2.0 (separate program) |
 
 **Face model weights** downloaded by uniface (SCRFD detector, ArcFace recogniser, InsightFace age model) are published for **non-commercial research use**. That fits a private family project. Do not build a commercial service on them without replacing the models; see <https://yakhyo.github.io/uniface/license-attribution/>.
 

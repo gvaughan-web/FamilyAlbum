@@ -14,26 +14,30 @@ from pathlib import Path, PurePosixPath
 
 from .faces import load_faces
 from .imaging import apply_recipe, icc_profile, load_image, save_image
-from .project import Project, final_year
+from .pages import extract_region
+from .project import Project, final_year, item_stem, source_relpath
 
 
 def _dest(proj: Project, item: dict, ext: str, layout: str) -> Path:
-    rel = PurePosixPath(item["relpath"])
+    rel = PurePosixPath(source_relpath(item))
+    stem = item_stem(item)
     year, _ = final_year(item)
     if layout == "date" and year:
-        return proj.output / f"{year // 10 * 10}s" / str(year) / f"{year}_{rel.stem}{ext}"
+        return proj.output / f"{year // 10 * 10}s" / str(year) / f"{year}_{stem}{ext}"
     if layout == "date":
-        return proj.output / "undated" / rel.parent / f"{rel.stem}{ext}"
-    return proj.output / rel.parent / f"{rel.stem}{ext}"
+        return proj.output / "undated" / rel.parent / f"{stem}{ext}"
+    return proj.output / rel.parent / f"{stem}{ext}"
 
 
-def _tag(path: Path, year: int | None, people: list[str], src: Path) -> None:
+def _tag(path: Path, year: int | None, people: list[str], src: Path, caption: str = "") -> None:
     """Stamp the year and names into the copy so photo apps sort and search it."""
     cmd = ["exiftool", "-q", "-overwrite_original", "-m"]
     if year:
         cmd += [f"-DateTimeOriginal={year}:01:01 00:00:00", f"-XMP:DateCreated={year}"]
     for p in people:
         cmd += [f"-XMP:PersonInImage+={p}", f"-XMP:Subject+={p}"]
+    if caption:
+        cmd += [f"-XMP:Description={caption}", f"-EXIF:ImageDescription={caption}"]
     cmd += [f"-XMP:PreservedFileName={src.name}", str(path)]
     subprocess.run(cmd, check=False, capture_output=True)
 
@@ -49,17 +53,27 @@ def export(proj: Project, fmt: str = "jpg", layout: str = "date", quality: int =
     proj.output.mkdir(parents=True, exist_ok=True)
     items = proj.items(("approved", "original"))
     rows, counts, used = [], {"written": 0, "unchanged": 0, "failed": 0}, set()
+    last: dict = {"path": None, "img": None}
+
+    def source_image(it: dict, src: Path):
+        """The picture as scanned: the whole file, or its part of an album page (pages are read once)."""
+        if last["path"] != src:
+            last.update(path=src, img=load_image(src))
+        return extract_region(last["img"], it["region"]) if it.get("region") else last["img"]
+
     for n, it in enumerate(items, 1):
-        src = proj.source / it["relpath"]
+        src = proj.source / source_relpath(it)
         keep_original = it["status"] == "original"
-        dest = _dest(proj, it, src.suffix.lower() if keep_original else ext, layout)
+        copy_file = keep_original and not it.get("region")
+        dest = _dest(proj, it, src.suffix.lower() if copy_file else ext, layout)
         while dest in used:  # two scans with the same name in different folders
             dest = dest.with_name(dest.stem + "_" + it["id"][:4] + dest.suffix)
         used.add(dest)
         year, year_src = final_year(it)
         people = sorted(people_by_item.get(it["id"], []))
-        sig = hashlib.sha1(json.dumps([it["sig"], it["status"], it["recipe"], str(dest), fmt,
-                                       quality, year, people], sort_keys=True).encode()).hexdigest()
+        caption = it.get("caption") or ""
+        sig = hashlib.sha1(json.dumps([it["sig"], it["status"], it["recipe"], str(dest), fmt, quality, year,
+                                       people, caption, it.get("region")], sort_keys=True).encode()).hexdigest()
         prev = it.get("exported") or {}
         try:
             if prev.get("sig") == sig and dest.exists():
@@ -69,13 +83,14 @@ def export(proj: Project, fmt: str = "jpg", layout: str = "date", quality: int =
                 if old and old != dest and old.exists() and proj.output in old.parents:
                     old.unlink()
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                if keep_original:
+                if copy_file:
                     shutil.copy2(src, dest)
                 else:
-                    save_image(apply_recipe(load_image(src), it["recipe"]), dest,
+                    img = source_image(it, src)
+                    save_image(img if keep_original else apply_recipe(img, it["recipe"]), dest,
                                quality=quality, icc=icc_profile(src))
                 if exiftool:
-                    _tag(dest, year, people, src)
+                    _tag(dest, year, people, src, caption)
                 it["exported"] = {"sig": sig, "path": str(dest)}
                 proj.put(it)
                 counts["written"] += 1
@@ -84,7 +99,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str = "date", quality: int =
             counts["failed"] += 1
             continue
         rows.append([it["relpath"], str(dest.relative_to(proj.output)), it["status"],
-                     year or "", year_src, "; ".join(people), json.dumps(it["recipe"])])
+                     year or "", year_src, "; ".join(people), caption, json.dumps(it["recipe"])])
         progress(f"exported {n}/{len(items)}")
     # remove library copies of pictures that are no longer approved
     for it in proj.items(("pending", "excluded")):
@@ -100,7 +115,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str = "date", quality: int =
             d.rmdir()   # tidy folders left empty when a year changed
     with open(proj.output / "manifest.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["original", "library_file", "decision", "year", "year_from", "people", "recipe"])
+        w.writerow(["original", "library_file", "decision", "year", "year_from", "people", "caption", "recipe"])
         w.writerows(rows)
     counts["exiftool"] = bool(exiftool)
     return counts
