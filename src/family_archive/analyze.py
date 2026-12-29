@@ -9,12 +9,12 @@ import cv2
 from .imaging import (color_shift, apply_geometry, detect_crop, icc_profile, load_image, recipe_rotate,
                       write_proxy)
 from .learning import apply_prefs, learn
-from .pages import caption_year, extract_region, looks_patterned, split_page
+from .pages import caption_year, extract_region, looks_patterned, split_page, uncovered
 from .project import Project, blank_recipe, item_id
 
 # Raise this when the proposals get better. Pictures not yet reviewed are then re-proposed
 # on the next "analyse" (quickly, from their working copies); reviewed ones keep your decision.
-ANALYSIS_VERSION = 4
+ANALYSIS_VERSION = 5
 
 _YEAR = re.compile(r"(?<!\d)(18[5-9]\d|19\d\d|20\d\d)(?!\d)")
 
@@ -83,13 +83,26 @@ def store_page(proj: Project, rel: str, iid: str, sig: list, img, parts: list[di
             "kind": "page", "parts": len(parts), "proposed": blank_recipe(), "recipe": blank_recipe(),
             "flags": ["album_page"], "year_hint": year_from_path(rel), "av": ANALYSIS_VERSION}
     if manual:
-        page["manual_split"] = True
+        page["manual_split"] = page["checked"] = True
+    try:
+        page["missed"] = uncovered(img, [p["region"] for p in parts])
+    except Exception:
+        page["missed"] = []
     proj.put(page)
     done = 0
     for n, part in enumerate(parts, 1):
         srel = f"{rel}#{n}"
         sid = item_id(srel)
         prev = proj.get(sid)
+        same = part.get("same")
+        if same:                                                  # this box did not move: keep everything about it
+            write_proxy(extract_region(img, same["region"]), proj.proxy_path(sid), prof)
+            if same["id"] != sid:
+                same = {k: v for k, v in same.items() if k != "faces_sig"}    # faces are found again under its new number
+                with proj.lock:
+                    proj.db.execute("DELETE FROM faces WHERE item=?", (sid,))
+            proj.put(dict(same, id=sid, relpath=srel))
+            continue
         if prev and not force and (prev["status"] != "pending" or prev["recipe"] != prev["proposed"]
                                    or prev.get("caption_edited")):
             continue                                              # you already worked on this one: leave it
@@ -116,10 +129,27 @@ def store_page(proj: Project, rel: str, iid: str, sig: list, img, parts: list[di
     return done
 
 
+def parts_of(proj: Project, rel: str) -> list[dict]:
+    """The pictures cut from one album page, in order."""
+    out, n = [], 1
+    while True:
+        p = proj.get(item_id(f"{rel}#{n}"))
+        if not p:
+            return out
+        out.append(p)
+        n += 1
+
+
+def untouched(it: dict) -> bool:
+    """Still exactly the automatic proposal: nothing you decided or adjusted would be lost by redoing it."""
+    return it["status"] == "pending" and it["recipe"] == it["proposed"] and not it.get("caption_edited")
+
+
 def analyze(proj: Project, use_faces: bool = True, force: bool = False, progress=print,
-            pages: str = "auto") -> dict:
+            pages: str = "auto", recheck: bool = False) -> dict:
     """pages: "auto" splits scans of patterned album pages into their pictures, "always" also tries
-    plain album paper, "never" treats every scan as one picture."""
+    plain album paper, "never" treats every scan as one picture.
+    recheck: propose again for every picture you have not approved or adjusted, even if nothing changed."""
     files = proj.source_files()
     engine = None
     if use_faces:
@@ -144,18 +174,21 @@ def analyze(proj: Project, use_faces: bool = True, force: bool = False, progress
         sig = [st.st_size, int(st.st_mtime)]
         old = proj.get(iid)
         if old and old.get("sig") == sig and not force:
-            untouched = old["status"] == "pending" and old["recipe"] == old["proposed"]
             is_page = old.get("kind") == "page"
-            stale_prefs = untouched and not is_page and old.get("pv") != prefs["rev"] and (
+            fresh = untouched(old) and not is_page
+            stale_prefs = fresh and old.get("pv") != prefs["rev"] and (
                 prefs.get("enhance") or prefs.get("crop_inset") or old.get("pv"))
-            if old.get("manual_split"):
-                counts["skipped"] += 1                              # you split this page by hand: leave it
-            elif old.get("av", 1) >= ANALYSIS_VERSION and stale_prefs and proj.proxy_path(iid).exists():
+            stale = old.get("av", 1) < ANALYSIS_VERSION or recheck
+            if old.get("manual_split") or old.get("checked"):
+                counts["skipped"] += 1                              # you split or checked this page yourself: leave it
+            elif is_page and stale and not all(untouched(p) for p in parts_of(proj, rel)):
+                counts["skipped"] += 1                              # you have worked on its pictures: leave the split
+            elif not stale and stale_prefs and proj.proxy_path(iid).exists():
                 recipe, flags = propose(load_image(proj.proxy_path(iid)), prefs=prefs,
                                         known=(int(old["proposed"].get("rot", 0)), old.get("flags", [])))
                 old.update(proposed=recipe, recipe=recipe, flags=flags, pv=prefs["rev"])
                 counts["improved"] += 1
-            elif old.get("av", 1) < ANALYSIS_VERSION and (untouched or is_page) and proj.proxy_path(iid).exists():
+            elif stale and (fresh or is_page) and proj.proxy_path(iid).exists():
                 try:
                     proxy_img = load_image(proj.proxy_path(iid))
                     img, parts = try_split(path)

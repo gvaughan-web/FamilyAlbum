@@ -47,6 +47,41 @@
   #splitlayer .sbox i { position:absolute; right:-10px; top:-10px; width:22px; height:22px; border-radius:50%; background:var(--bad); color:#fff;
                         font:700 14px/22px system-ui; text-align:center; cursor:pointer; font-style:normal; }
   #splitbar { flex:none; display:flex; gap:8px; align-items:center; flex-wrap:wrap; justify-content:center; padding:8px 10px; }
+  #pagesView { display:none; padding:16px; }
+  #pagegrid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:14px; margin-top:12px; }
+  .pcard { background:var(--panel); border:1px solid var(--line); border-radius:8px; overflow:hidden; cursor:pointer; }
+  .pcard.look { border-color:var(--warn); }
+  .pcard .pwrap, #pwrap { position:relative; line-height:0; }
+  .pcard .pwrap { background:#0e0f11; text-align:center; } .pcard .pwrap > span { position:relative; display:inline-block; }
+  .pcard img { max-width:100%; max-height:340px; }
+  .pcard .meta { padding:7px 10px; font-size:12px; line-height:1.4; }
+  .pb, .pm { position:absolute; box-sizing:border-box; }
+  .pb { border:2px solid #cfd3d8; background:#ffffff14; }
+  .pb.approved, .pb.original { border-color:#7fe3a0; background:#7fe3a022; }
+  .pb.excluded { border-color:var(--bad); border-style:dashed; background:#c8665b33; }
+  .pb.fresh { border-color:var(--accent); background:#7aa7d633; }
+  .pb b { position:absolute; left:3px; top:3px; background:#0b0c0e; color:#fff; font:600 12px/18px system-ui; padding:0 6px; border-radius:9px; }
+  .pm { border:2px dashed var(--warn); background:#d9a44144; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; background:#2a2e33; color:var(--dim); margin-right:5px; }
+  .tag.warn { background:#3a3320; color:var(--warn); } .tag.good { background:#1f3327; color:#7fe3a0; }
+  #pageedit { position:fixed; inset:0; background:var(--bg); z-index:10; display:none; flex-direction:column; }
+  #pageedit.open { display:flex; }
+  #pmain { flex:1; min-height:0; display:flex; gap:10px; padding:10px; }
+  #pstage { flex:1; min-width:0; display:flex; align-items:center; justify-content:center; background:#0e0f11; border-radius:8px; overflow:hidden; }
+  #pwrap { display:inline-block; max-width:100%; } #pwrap img { max-width:100%; max-height:calc(100vh - 150px); display:block; }
+  #player { position:absolute; inset:0; cursor:crosshair; touch-action:none; }
+  #player .pb { cursor:move; } #player .pm { cursor:copy; }
+  #player .pm span { position:absolute; left:4px; bottom:4px; right:4px; font:600 12px/1.3 system-ui; color:#fff; background:#000a; padding:3px 6px; border-radius:4px; }
+  #player .pb i { position:absolute; right:-11px; top:-11px; width:22px; height:22px; border-radius:50%; background:var(--bad); color:#fff;
+                  font:700 14px/22px system-ui; text-align:center; cursor:pointer; font-style:normal; z-index:2; }
+  #player .pb u { position:absolute; width:16px; height:16px; background:#fff; border-radius:50%; }
+  #player .pb u[data-h=tl]{left:-9px;top:-9px;cursor:nwse-resize} #player .pb u[data-h=br]{right:-9px;bottom:-9px;cursor:nwse-resize}
+  #player .pb u[data-h=bl]{left:-9px;bottom:-9px;cursor:nesw-resize} #player .pb u[data-h=tr]{right:14px;top:-9px;cursor:nesw-resize}
+  #pside { flex:none; width:230px; overflow:auto; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px; }
+  #pside .pp { display:flex; gap:8px; align-items:center; padding:5px; border-radius:6px; cursor:pointer; font-size:12px; }
+  #pside .pp:hover { background:#2a2e33; } #pside .pp img { width:76px; height:60px; object-fit:contain; background:#0e0f11; border-radius:4px; flex:none; }
+  #pbar { background:var(--panel); border-top:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  @media (max-width:800px) { #pside { display:none; } }
   #controls { background:var(--panel); border-top:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; }
   #controls label { display:flex; gap:7px; align-items:center; font-size:13px; }
   input[type=range] { padding:0; width:130px; } input[type=number] { width:86px; }
@@ -83,6 +118,7 @@
   <h1>Family Album</h1>
   <button id="tabHome" class="on">Home</button>
   <button id="tabPhotos">Photos</button>
+  <button id="tabPages">Album pages</button>
   <button id="tabPeople">People</button>
   <select id="filter" aria-label="Filter">
     <option value="pending">To review</option>
@@ -121,7 +157,15 @@
     <h3>Review the proposals</h3>
     <p class="dim">See each original beside the result. Approve, adjust, keep the original or leave it out.</p>
     <p id="s2" class="stat"></p>
-    </div><div class="act"><button id="goPhotos">Open photos</button></div></div>
+    <p id="s2p" class="stat"></p>
+    </div><div class="act"><button id="goPhotos">Open photos</button><button id="goPages">Open album pages</button></div></div>
+
+  <div class="step"><span class="num">↻</span><div class="body">
+    <h3>Re-check unapproved pictures</h3>
+    <p class="dim">Runs the automatic rotation, crop, enhancement and album page splitting again on every picture you have not approved or adjusted yet, using the current rules and what was learned from your corrections. Pictures you approved, kept, left out or adjusted by hand are not touched, and neither are pages you split by hand or whose pictures you have started reviewing.</p>
+    <p id="sRe" class="stat"></p>
+    <label><input type="checkbox" id="optRestart"> Do this every time Family Album starts</label>
+    </div><div class="act"><button class="ok job" id="runRecheck">Re-check now</button></div></div>
 
   <div class="step"><span class="num">3</span><div class="body">
     <h3>Find and name people</h3>
@@ -166,6 +210,30 @@
 <nav class="pager" id="pagerTop"></nav>
 <main id="grid" style="display:none"></main>
 <nav class="pager" id="pagerBottom"></nav>
+
+<section id="pagesView">
+  <div class="row"><button id="pfAll" class="on"></button><button id="pfLook"></button>
+    <span class="dim">Each album page with the pictures cut from it. Solid boxes are pictures; a dashed amber area is something photo-sized that is in no box. Click a page to adjust.</span></div>
+  <div id="pagegrid"></div>
+</section>
+
+<section id="pageedit">
+  <div id="pmain">
+    <div id="pstage"><div id="pwrap"><img id="pimg" alt="Album page" draggable="false"><div id="player"></div></div></div>
+    <div id="pside"></div>
+  </div>
+  <div id="pbar">
+    <button id="pprev" title="Previous page (←)">←</button><button id="pnext" title="Next page (→)">→</button>
+    <span id="ptitle" class="dim"></span>
+    <span id="pmsg"></span>
+    <span class="spacer"></span>
+    <button id="pauto" title="Throw away these boxes and let the program find the pictures again">Find automatically</button>
+    <button id="pundo">Undo my changes</button>
+    <button id="psave" class="ok">Save split</button>
+    <button id="pok" title="Nothing is missing on this page">Looks right</button>
+    <button id="pclose" title="Back to the pages (Esc)">Close</button>
+  </div>
+</section>
 
 <section id="people">
   <h2>People</h2>
@@ -457,6 +525,10 @@ $('bulk').onclick = async () => {
   await api('/api/bulk', {folder}); load();
 };
 document.addEventListener('keydown', e => {
+  if ($('pageedit').classList.contains('open')) {
+    if (e.key === 'Escape') $('pclose').click(); else if (e.key === 'ArrowRight') $('pnext').click(); else if (e.key === 'ArrowLeft') $('pprev').click();
+    return;
+  }
   if (!$('detail').classList.contains('open') || ['INPUT','SELECT'].includes(e.target.tagName) && e.target.type !== 'range') return;
   const k = e.key;
   if (k === 'Escape') closeDetail(); else if (k === 'ArrowRight') $('next').click(); else if (k === 'ArrowLeft') $('prev').click();
@@ -471,10 +543,124 @@ function tab(name) {
   $('home').style.display = name === 'home' ? 'block' : 'none';
   $('grid').style.display = name === 'photos' ? 'grid' : 'none';
   $('people').style.display = name === 'people' ? 'block' : 'none';
+  $('pagesView').style.display = name === 'pages' ? 'block' : 'none'; $('tabPages').classList.toggle('on', name === 'pages');
   ['pagerTop', 'pagerBottom', 'folder', 'filter', 'bulk', 'counts'].forEach(id => $(id).style.display = name === 'photos' ? '' : 'none');
   $('tabHome').classList.toggle('on', name === 'home'); $('tabPhotos').classList.toggle('on', name === 'photos');
   $('tabPeople').classList.toggle('on', name === 'people');
-  if (name === 'home') refresh(); else if (name === 'photos') load(); else loadPeople();
+  return name === 'home' ? refresh() : name === 'photos' ? load() : name === 'pages' ? loadPages() : loadPeople();
+}
+$('tabPages').onclick = () => tab('pages'); $('goPages').onclick = () => tab('pages');
+
+// ---- album pages: how each page was cut into pictures
+let pages = [], pshown = [], pcur = -1, pboxes = [], pdirty = false, pdrag = null, pfilter = 'all';
+const place = (el, b) => { el.style.left = b[0] * 100 + '%'; el.style.top = b[1] * 100 + '%'; el.style.width = (b[2] - b[0]) * 100 + '%'; el.style.height = (b[3] - b[1]) * 100 + '%'; };
+const needsLook = p => p.missed.length > 0 && !p.checked;
+const STATUS_TEXT = { pending:'to review', approved:'approved', original:'kept as scanned', excluded:'left out' };
+async function loadPages() { pages = await api('/api/pages'); renderPages(); }
+function renderPages() {
+  pshown = pages.filter(p => pfilter === 'all' || needsLook(p));
+  $('pfAll').textContent = `All pages (${pages.length})`; $('pfLook').textContent = `Possible missed pictures (${pages.filter(needsLook).length})`;
+  $('pfAll').classList.toggle('on', pfilter === 'all'); $('pfLook').classList.toggle('on', pfilter === 'look');
+  const grid = $('pagegrid'); grid.innerHTML = pshown.length ? '' : `<p class="dim">${pages.length ? 'No pages with possible missed pictures.' : 'No album pages yet. Scans of whole album pages appear here after Analyse.'}</p>`;
+  pshown.forEach((p, i) => {
+    const d = document.createElement('div'); d.className = 'pcard' + (needsLook(p) ? ' look' : '');
+    d.innerHTML = `<div class="pwrap"><span><img loading="lazy" src="/img/${p.id}/before?s=700&v=${p.rev}" alt=""></span></div><div class="meta"><div class="name"></div><div class="tags"></div></div>`;
+    const wrap = d.querySelector('.pwrap > span');
+    p.missed.forEach(m => { const e = document.createElement('div'); e.className = 'pm'; place(e, m); wrap.appendChild(e); });
+    p.parts.forEach((x, k) => { const e = document.createElement('div'); e.className = 'pb ' + x.status; place(e, x.box); e.innerHTML = `<b>${k + 1}</b>`; wrap.appendChild(e); });
+    d.querySelector('.name').textContent = p.relpath;
+    const n = s => p.parts.filter(x => x.status === s).length, out = n('excluded');
+    d.querySelector('.tags').innerHTML = `<span class="tag">${plural(p.parts.length, 'picture')} · ${n('approved') + n('original')} approved</span>`
+      + (out ? `<span class="tag warn">${out} left out</span>` : '')
+      + (needsLook(p) ? '<span class="tag warn">Possible missed picture</span>' : p.checked ? '<span class="tag good">Checked</span>' : '');
+    d.onclick = () => openPage(i);
+    grid.appendChild(d);
+  });
+}
+$('pfAll').onclick = () => { pfilter = 'all'; renderPages(); }; $('pfLook').onclick = () => { pfilter = 'look'; renderPages(); };
+function openPage(i) {
+  if (i < 0 || i >= pshown.length) return;
+  if (pdirty && !confirm('Discard your changes to this page?')) return;
+  pcur = i; const p = pshown[i];
+  pboxes = p.parts.map(x => ({b: [...x.box], id: x.id, rev: x.rev, status: x.status, caption: x.caption, was: [...x.box]}));
+  pdirty = false; $('pageedit').classList.add('open'); $('pimg').src = `/img/${p.id}/before?s=1600&v=${p.rev}`; $('pmsg').textContent = ''; drawPage();
+}
+const moved = o => !o.id || o.b.some((v, k) => Math.abs(v - o.was[k]) >= 0.004);
+function drawPage() {
+  const p = pshown[pcur], layer = $('player'); layer.innerHTML = '';
+  const inBox = m => pboxes.some(o => { const cx = (m[0] + m[2]) / 2, cy = (m[1] + m[3]) / 2; return cx > o.b[0] && cx < o.b[2] && cy > o.b[1] && cy < o.b[3]; });
+  const open = p.missed.filter(m => !inBox(m));
+  open.forEach(m => { const e = document.createElement('div'); e.className = 'pm'; place(e, m); e.innerHTML = '<span>Not in any box. Click to add it.</span>';
+    e.onpointerdown = ev => { ev.stopPropagation(); pboxes.push({b: [...m]}); pdirty = true; drawPage(); }; layer.appendChild(e); });
+  pboxes.forEach((o, k) => {
+    const e = document.createElement('div'); e.className = 'pb ' + (moved(o) ? 'fresh' : o.status); e.dataset.k = k; place(e, o.b);
+    e.innerHTML = `<b>${k + 1}</b><i title="Remove this box">×</i><u data-h="tl"></u><u data-h="tr"></u><u data-h="bl"></u><u data-h="br"></u>`;
+    layer.appendChild(e);
+  });
+  const side = $('pside'); side.innerHTML = '<p class="dim" style="margin:4px 6px 8px">Pictures from this page. Click one to review it.</p>';
+  pboxes.forEach((o, k) => {
+    const d = document.createElement('div'); d.className = 'pp';
+    d.innerHTML = (o.id ? `<img src="/img/${o.id}/after?s=360&v=${o.rev}" alt="">` : '<img alt="">') + '<span></span>';
+    d.querySelector('span').textContent = `${k + 1} · ${!o.id ? 'new box' : moved(o) ? 'box changed' : STATUS_TEXT[o.status]}` + (o.caption ? ` · ${o.caption}` : '');
+    if (o.id) d.onclick = () => { if (pdirty && !confirm('Leave this page without saving your changes?')) return; pdirty = false; closePage(); showPhoto(o.id); };
+    side.appendChild(d);
+  });
+  $('ptitle').textContent = `${pcur + 1} / ${pshown.length} · ${p.relpath}`;
+  $('psave').textContent = pboxes.length ? `Save split (${pboxes.length})` : 'Save as one picture'; $('psave').disabled = !pdirty; $('pundo').disabled = !pdirty;
+  $('pok').style.display = pdirty ? 'none' : ''; $('pok').textContent = p.checked ? 'Checked ✓' : 'Looks right';
+  if (!$('pmsg').dataset.hold) $('pmsg').textContent = pdirty ? 'Boxes you did not move keep their review. New or changed boxes (blue) get a fresh proposal when you save.'
+    : open.length ? `${plural(open.length, 'area')} on this page ${open.length === 1 ? 'is' : 'are'} in no box (amber). Click one to add it, or drag a new box.` : 'Drag a box to move it, a corner to resize it, or drag on the page to add one.';
+}
+const player = $('player');
+player.addEventListener('pointerdown', e => {
+  const r = player.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  const box = e.target.closest('.pb'); delete $('pmsg').dataset.hold;
+  if (e.target.tagName === 'I') { pboxes.splice(+box.dataset.k, 1); pdirty = true; drawPage(); return; }
+  e.preventDefault(); player.setPointerCapture(e.pointerId);
+  if (box) pdrag = {k: +box.dataset.k, h: e.target.dataset.h || 'move', x, y, start: [...pboxes[+box.dataset.k].b]};
+  else if (e.target === player) { pboxes.push({b: [x, y, x, y]}); pdrag = {k: pboxes.length - 1, h: 'new', x, y, start: [x, y, x, y]}; }
+});
+player.addEventListener('pointermove', e => {
+  if (!pdrag) return;
+  const r = player.getBoundingClientRect(), cl = v => Math.min(1, Math.max(0, v));
+  const x = cl((e.clientX - r.left) / r.width), y = cl((e.clientY - r.top) / r.height), s = pdrag.start, dx = x - pdrag.x, dy = y - pdrag.y, min = 0.03;
+  let b = [...s];
+  if (pdrag.h === 'new') b = [Math.min(pdrag.x, x), Math.min(pdrag.y, y), Math.max(pdrag.x, x), Math.max(pdrag.y, y)];
+  else if (pdrag.h === 'move') { const mx = Math.min(1 - s[2], Math.max(-s[0], dx)), my = Math.min(1 - s[3], Math.max(-s[1], dy)); b = [s[0] + mx, s[1] + my, s[2] + mx, s[3] + my]; }
+  else {
+    if (pdrag.h.includes('l')) b[0] = Math.min(cl(s[0] + dx), s[2] - min); if (pdrag.h.includes('r')) b[2] = Math.max(cl(s[2] + dx), s[0] + min);
+    if (pdrag.h[0] === 't') b[1] = Math.min(cl(s[1] + dy), s[3] - min); if (pdrag.h[0] === 'b') b[3] = Math.max(cl(s[3] + dy), s[1] + min);
+  }
+  pboxes[pdrag.k].b = b; pdirty = true;
+  const el = player.querySelector(`.pb[data-k="${pdrag.k}"]`); if (el) place(el, b); else drawPage();
+});
+player.addEventListener('pointerup', () => {
+  if (!pdrag) return;
+  const o = pboxes[pdrag.k]; if (pdrag.h === 'new' && (o.b[2] - o.b[0] < 0.03 || o.b[3] - o.b[1] < 0.03)) pboxes.splice(pdrag.k, 1);   // a stray click
+  pdrag = null; drawPage();
+});
+async function savePage(body) {
+  const p = pshown[pcur], say = t => { $('pmsg').textContent = t; $('pmsg').dataset.hold = '1'; };
+  say('Working: cutting out the pictures and proposing fixes...');
+  let j;
+  try { j = await (await fetch(`/api/item/${p.id}/split`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json(); }
+  catch (e) { say('Could not save: is Family Album still running?'); return; }
+  if (j.error) { say(j.error); return; }
+  pages = await api('/api/pages'); pdirty = false;
+  const fresh = pages.find(x => x.id === p.id);
+  if (!fresh) { closePage(); return; }                       // it is one picture now, no longer a page
+  pshown[pcur] = fresh; openPage(pcur); say(`Saved: ${plural(fresh.parts.length, 'picture')} on this page.`);
+}
+$('psave').onclick = () => { if (pboxes.length || confirm('No boxes: treat this scan as one single picture?')) savePage({boxes: pboxes.map(o => o.b)}); };
+$('pauto').onclick = () => { if (confirm('Find the pictures on this page automatically again? Your boxes and any review of its pictures are replaced.')) savePage({auto: true}); };
+$('pundo').onclick = () => { pdirty = false; openPage(pcur); };
+$('pok').onclick = async () => { const p = pshown[pcur]; p.checked = !p.checked; await api(`/api/page/${p.id}/checked`, {checked: p.checked}); if (p.checked && pcur < pshown.length - 1) openPage(pcur + 1); else drawPage(); };
+$('pprev').onclick = () => openPage(pcur - 1); $('pnext').onclick = () => openPage(pcur + 1);
+function closePage() { if (pdirty && !confirm('Close without saving your changes to this page?')) return; pdirty = false; $('pageedit').classList.remove('open'); pcur = -1; renderPages(); }
+$('pclose').onclick = closePage;
+async function showPhoto(id) {
+  $('filter').value = 'all'; $('folder').value = ''; await tab('photos'); $('folder').value = ''; render();
+  const i = shown.findIndex(x => x.id === id); if (i >= 0) { page = Math.floor(i / PAGE); render(); open(i); }
 }
 $('tabHome').onclick = () => tab('home'); $('tabPhotos').onclick = () => tab('photos'); $('tabPeople').onclick = () => tab('people');
 $('goPhotos').onclick = () => tab('photos'); $('goPeople').onclick = () => tab('people'); $('jobPill').onclick = () => tab('home');
@@ -510,6 +696,9 @@ async function refresh() {
   const fresh = Math.max(0, st.scans_found - st.analysed);
   $('s1').textContent = `${plural(st.scans_found, 'scan')} in your folder · ${st.analysed} analysed` + (fresh ? ` · ${fresh} new` : '') + (st.recheck ? ` · ${st.recheck} unreviewed pictures will get improved crop suggestions` : '') + (!fresh && !st.recheck && st.scans_found ? ' · all up to date' : '');
   $('s2').textContent = st.analysed ? `${st.pending} to review (${st.attention} with warnings) · ${st.approved} approved · ${st.original} kept as scanned · ${st.excluded} left out` : 'Nothing analysed yet.';
+  $('s2p').textContent = st.pages ? `${plural(st.pages, 'album page')} split into pictures` + (st.pages_look ? ` · ${st.pages_look} may have a missed picture` : '') : '';
+  $('sRe').textContent = st.redo ? `${plural(st.redo, 'picture')} not approved or adjusted yet would be re-checked.` : 'Nothing to re-check: every picture is approved, adjusted or left out.';
+  if (document.activeElement !== $('optRestart')) $('optRestart').checked = !!st.settings.recheck_on_start;
   $('s3').textContent = st.faces ? `${plural(st.faces, 'face')} found · ${st.faces_named} faces named · ${st.people.length} ${st.people.length === 1 ? 'person' : 'people'} named` : 'No faces found yet.';
   $('s4').textContent = `${plural(st.exported, 'picture')} in the library` + (st.approved + st.original > st.exported ? ` · ${st.approved + st.original - st.exported} approved and waiting` : '');
   const fill = (id, list, first) => { const el = $(id), keep = el.value; el.innerHTML = '';
@@ -523,6 +712,7 @@ async function refresh() {
   showJob(st.job);
   const state = st.job ? st.job.state : '';
   if (lastJobState === 'running' && state !== 'running' && view === 'photos') load();
+  if (lastJobState === 'running' && state !== 'running' && view === 'pages' && pcur < 0) loadPages();
   lastJobState = state;
   clearTimeout(timer);
   timer = setTimeout(refresh, state === 'running' ? 1200 : (view === 'home' ? 8000 : 20000));
@@ -535,6 +725,8 @@ async function run(kind, extra) {
 }
 $('runAnalyze').onclick = () => run('analyze', {faces: $('optFaces').checked, pages: $('optPages').checked});
 $('runFaces').onclick = () => run('faces');
+$('runRecheck').onclick = () => run('recheck', {faces: $('optFaces').checked, pages: $('optPages').checked});
+$('optRestart').onchange = () => api('/api/settings', {recheck_on_start: $('optRestart').checked});
 $('runExport').onclick = () => run('export', {format: $('optFormat').value});
 $('runVideo').onclick = () => run('video', {title: $('optTitle').value, music: $('optMusic').value});
 $('runPerson').onclick = () => { if ($('optPerson').value) run('video', {person: $('optPerson').value, music: $('optMusic').value}); };

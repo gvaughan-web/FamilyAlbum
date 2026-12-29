@@ -136,7 +136,7 @@ def _classes(small: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
     bright  backlight or a white lid: near the brightest level, nearly neutral, featureless
     dark    slide mount or film holder: near black, featureless
-    border  same colour as a plain strip along the edge of the scan (any colour)
+    border  for each side (left, top, right, bottom): same colour as a plain strip along that edge
     Parts of the picture can match too (sky, deep shadow); callers decide by shape.
     """
     h, w = small.shape[:2]
@@ -148,19 +148,22 @@ def _classes(small: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     white = max(float(np.percentile(hi, 99.5)), 60.0)
     bright = (hi >= 0.84 * white) & (lo >= 0.6 * hi) & (rough < 3.0)
     dark = (hi <= max(38.0, 0.2 * white)) & (rough < 4.0)
-    border = np.zeros((h, w), bool)
+    # each side judged on its own: a scan can have white light on one side and a grey holder on another
     t = max(4, round(min(h, w) * 0.012))
     b16 = blur.astype(np.int16)
-    strips = [b16[:t].reshape(-1, 3), b16[-t:].reshape(-1, 3), b16[:, :t].reshape(-1, 3), b16[:, -t:].reshape(-1, 3)]
-    plain = [x for x in strips if x.std(axis=0).max() < 14]
-    if plain:
-        allp = np.concatenate(plain)
-        spread = max(float(allp.std(axis=0).max()), 1.0)
-        border = np.abs(b16 - np.median(allp, axis=0)).max(axis=2) <= max(22.0, 5 * spread)
+    strips = [b16[:, :t], b16[:t], b16[:, -t:], b16[-t:]]            # left, top, right, bottom
+    border = []
+    for strip in strips:
+        px = strip.reshape(-1, 3)
+        if px.std(axis=0).max() < 14:
+            spread = max(float(px.std(axis=0).max()), 1.0)
+            border.append((np.abs(b16 - np.median(px, axis=0)).max(axis=2) <= max(18.0, 4 * spread)) & (rough < 5.0))
+        else:
+            border.append(np.zeros((h, w), bool))
     return bright, dark, border
 
 
-def _peel(bright: np.ndarray, dark: np.ndarray) -> list[int]:
+def _peel(bright: np.ndarray, dark: np.ndarray, border: list[np.ndarray]) -> list[int]:
     """Trim background bands side by side. Returns [x0, y0, x1, y1] in pixels.
 
     Works from each edge inwards: lines that are almost entirely background are
@@ -177,14 +180,22 @@ def _peel(bright: np.ndarray, dark: np.ndarray) -> list[int]:
         k, gap, tail = max(4, round(n * 0.02)), 2, max(3, round(n * 0.01))
         best = 0
         good = np.cumsum(fb + fd >= 0.92)       # holder rims mix both kinds; they may sit inside a band
-        for d in range(max(3, round(n * 0.012)), int(n * 0.45)):
-            if not ok[d - 1] or good[d - 1] < 0.7 * d:
+        # the very edge of a scan is often a ragged holder rim that is neither light nor dark:
+        # a band may start after it (within 7.5% of the side) and takes the rim away with it
+        rim = 0
+        for i in range(int(n * 0.075)):
+            if fb[i] + fd[i] >= 0.92:
+                rim = i
+                break
+        before = good[rim - 1] if rim else 0
+        for d in range(rim + max(3, round(n * 0.012)), int(n * 0.45)):
+            if not ok[d - 1] or good[d - 1] - before < 0.7 * (d - rim):
                 continue
             after_b, after_d = fb[d + gap:d + gap + k].mean(), fd[d + gap:d + gap + k].mean()
             end_b, end_d = fb[max(0, d - tail):d].mean(), fd[max(0, d - tail):d].mean()
             # bands on the neighbouring sides lift every line a little, so judge the drop, not the level
-            if (end_b >= 0.6 and after_b <= max(0.35, end_b - 0.45)) or \
-               (end_d >= 0.6 and after_d <= 0.65 and after_b <= 0.35):
+            if (end_b >= 0.6 and after_b <= max(0.35, end_b - 0.35)) or \
+               (end_d >= 0.6 and after_d <= max(0.65, end_d - 0.2) and after_b <= 0.35):
                 best = d
         return best
 
@@ -192,7 +203,8 @@ def _peel(bright: np.ndarray, dark: np.ndarray) -> list[int]:
         changed = False
         for side in range(4):
             x0, y0, x1, y1 = box
-            b, d = bright[y0:y1, x0:x1], dark[y0:y1, x0:x1]
+            lit = bright | (border[side] & ~dark)                 # this side's own plain colour counts as background
+            b, d = lit[y0:y1, x0:x1], dark[y0:y1, x0:x1]
             if b.shape[0] < 20 or b.shape[1] < 20:
                 return [0, 0, w, h]
             axis = 0 if side in (0, 2) else 1          # left/right look at columns, top/bottom at rows
@@ -222,12 +234,12 @@ def detect_crop(img: np.ndarray) -> tuple[float, list[float], list[str]]:
     small = to_8bit(resize_max(img, 900))
     h, w = small.shape[:2]
     bright, dark, border = _classes(small)
-    found = _tilted_rect(bright | dark | border, w, h)
+    found = _tilted_rect(bright | dark | np.logical_or.reduce(border), w, h)
     if found is not None:
         tilt, (x0, y0, x1, y1) = found
     else:
         tilt = 0.0
-        x0, y0, x1, y1 = _peel(bright | (border & ~dark), dark)
+        x0, y0, x1, y1 = _peel(bright, dark, border)
         if [x0, y0, x1, y1] == [0, 0, w, h]:
             return none
     inset = 0.006 * max(h, w) + (2 if tilt else 0)

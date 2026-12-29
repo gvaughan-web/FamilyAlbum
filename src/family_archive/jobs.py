@@ -14,7 +14,7 @@ from collections import deque
 
 from .project import Project
 
-LABELS = {"analyze": "Analysing scans", "faces": "Finding faces", "export": "Building the library",
+LABELS = {"analyze": "Analysing scans", "recheck": "Re-checking unapproved pictures", "faces": "Finding faces", "export": "Building the library",
           "video": "Making the video"}
 _COUNT = re.compile(r"(\d+)/(\d+)")
 
@@ -101,13 +101,13 @@ class Jobs:
         kind, proj, progress = job["kind"], self.proj, self._progress(job)
         self._note(job, f"{job['label']} started")
         try:
-            if kind == "analyze":
+            if kind in ("analyze", "recheck"):
                 from .analyze import analyze
                 if params.get("faces", True):
                     self._note(job, "Loading the face detector (first time downloads it, about a minute)")
                 c = analyze(proj, use_faces=params.get("faces", True), progress=progress,
-                            pages="auto" if params.get("pages", True) else "never")
-                result = (f"{c['new']} analysed, {c['improved']} re-checked, {c['skipped']} already done, "
+                            pages="auto" if params.get("pages", True) else "never", recheck=kind == "recheck")
+                result = (f"{c['new']} analysed, {c['improved']} re-checked, {c['skipped']} left as they are, "
                           f"{c['failed']} could not be read."
                           + (f" {c['pages']} album pages split into separate pictures." if c["pages"] else ""))
             elif kind == "faces":

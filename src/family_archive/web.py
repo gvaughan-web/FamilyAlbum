@@ -13,7 +13,7 @@ import cv2
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory, Response
 
 from .dates import estimate_years
-from .analyze import ANALYSIS_VERSION, _face_boxes, propose, store_page
+from .analyze import ANALYSIS_VERSION, _face_boxes, parts_of, propose, store_page, untouched
 from .faces import SPLIT, clusters_view
 from .imaging import icc_profile
 from .jobs import Jobs, log
@@ -87,7 +87,10 @@ def create_app(proj: Project) -> Flask:
             "attention": sum(1 for i in items if i["status"] == "pending" and ATTENTION & set(i.get("flags", []))),
             "recheck": sum(1 for i in items if i.get("av", 1) < ANALYSIS_VERSION and i["status"] == "pending"
                            and i["recipe"] == i["proposed"]),
-            "learned": describe(proj.get_meta("prefs")),
+            "learned": describe(proj.get_meta("prefs")), "settings": proj.get_meta("settings") or {},
+            "redo": sum(1 for i in items if i.get("kind") != "page" and untouched(i)),
+            "pages": sum(1 for i in items if i.get("kind") == "page"),
+            "pages_look": sum(1 for i in items if i.get("kind") == "page" and i.get("missed") and not i.get("checked")),
             "faces": faces, "faces_named": named, "people": sorted(proj.people()),
             "exported": exported, "videos": videos, "music": music,
             "tools": {"ffmpeg": bool(shutil.which("ffmpeg")), "exiftool": bool(shutil.which("exiftool"))},
@@ -129,13 +132,48 @@ def create_app(proj: Project) -> Flask:
         return engine_box["e"]
 
     def part_items(rel: str) -> list[dict]:
-        out, n = [], 1
-        while True:
-            p = proj.get(item_id(f"{rel}#{n}"))
-            if not p:
-                return out
-            out.append(p)
-            n += 1
+        return parts_of(proj, rel)
+
+    def frac_box(p: dict, w: int, h: int) -> list[float]:
+        cx, cy, rw, rh, _ = p["region"]
+        return [max(0, (cx - rw / 2) / w), max(0, (cy - rh / 2) / h), min(1, (cx + rw / 2) / w), min(1, (cy + rh / 2) / h)]
+
+    @app.get("/api/pages")
+    def pages_list():
+        """Every album page with where its pictures were cut, and anything that looks like a missed picture."""
+        out = []
+        for it in proj.items():
+            if it.get("kind") != "page":
+                continue
+            w, h = it.get("w") or 1, it.get("h") or 1
+            ps = part_items(it["relpath"])
+            out.append({"id": it["id"], "relpath": it["relpath"], "rev": _rev(it), "w": w, "h": h,
+                        "manual": bool(it.get("manual_split")), "checked": bool(it.get("checked")),
+                        "missed": it.get("missed") or [],
+                        "parts": [{"id": p["id"], "rev": _rev(p), "box": frac_box(p, w, h), "status": p["status"],
+                                   "caption": p.get("caption") or ""} for p in ps]})
+        out.sort(key=lambda p: p["relpath"])
+        return jsonify(out)
+
+    @app.post("/api/page/<iid>/checked")
+    def page_checked(iid):
+        it = item_or_404(iid)
+        it["checked"] = bool((request.get_json(force=True) or {}).get("checked", True))
+        proj.put(it)
+        return jsonify({"checked": it["checked"]})
+
+    @app.get("/api/settings")
+    def get_settings():
+        return jsonify(proj.get_meta("settings") or {})
+
+    @app.post("/api/settings")
+    def set_settings():
+        s = proj.get_meta("settings") or {}
+        body = request.get_json(force=True) or {}
+        if "recheck_on_start" in body:
+            s["recheck_on_start"] = bool(body["recheck_on_start"])
+        proj.set_meta("settings", s)
+        return jsonify(s)
 
     def item_or_404(iid: str) -> dict:
         it = proj.get(iid)
@@ -206,12 +244,7 @@ def create_app(proj: Project) -> Flask:
         """Where this scan's pictures sit on it, as fractions of the scan (for the split editor)."""
         it = item_or_404(iid)
         w, h = it.get("w") or 1, it.get("h") or 1
-        boxes = []
-        for p in part_items(it["relpath"]):
-            cx, cy, rw, rh, _ = p["region"]
-            boxes.append([max(0, (cx - rw / 2) / w), max(0, (cy - rh / 2) / h),
-                          min(1, (cx + rw / 2) / w), min(1, (cy + rh / 2) / h)])
-        return jsonify(boxes)
+        return jsonify([frac_box(p, w, h) for p in part_items(it["relpath"])])
 
     @app.post("/api/item/<iid>/split")
     def split_scan(iid):
@@ -252,6 +285,13 @@ def create_app(proj: Project) -> Flask:
                     if iou > best_iou:
                         best, best_iou = p, iou
                 if best:
+                    ox0, oy0, ox1, oy1 = frac_box(best, W, H)
+                    if max(abs(ox0 - x0), abs(oy0 - y0), abs(ox1 - x1), abs(oy1 - y1)) < 0.004 and not best.get("_used"):
+                        best["_used"] = True                 # not moved: your review of it stays exactly as it is
+                        part = {"region": best["region"], "caption": best.get("caption") or "",
+                                "same": {k: v for k, v in best.items() if k != "_used"}}
+                        new.append(part)
+                        continue
                     part["caption"] = best.get("caption") or ""
                     part["keep"] = {k: best[k] for k in ("year_user", "note", "caption_edited") if best.get(k)}
                 new.append(part)
@@ -368,6 +408,7 @@ def create_app(proj: Project) -> Flask:
             abort(404)
         return send_file(p, mimetype="image/jpeg", max_age=86400)
 
+    app.jobs = jobs
     return app
 
 
@@ -378,6 +419,9 @@ def serve(proj: Project, port: int = 8765, open_browser: bool = True, host: str 
     url = f"http://localhost:{port}"
     log("app", f"Family Album {__version__} is running. Open {url}")
     log("app", f"Scans: {proj.source}   Project: {proj.root}   Library: {proj.output}")
+    if (proj.get_meta("settings") or {}).get("recheck_on_start") and proj.items():
+        log("app", "Re-checking unapproved pictures, as set on the Home page")
+        app.jobs.start("recheck", {})
     if open_browser:
         import threading, webbrowser
         threading.Timer(0.8, lambda: webbrowser.open(url)).start()

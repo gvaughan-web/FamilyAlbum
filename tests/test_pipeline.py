@@ -229,3 +229,47 @@ def test_learning_from_corrections(tmp_path):
     import zipfile
     names = zipfile.ZipFile(out).namelist()
     assert n == 6 and "corrections.json" in names and sum(x.startswith("pictures/") for x in names) == 6
+
+
+def test_page_review_missed_pictures_recheck_and_kept_reviews(tmp_path):
+    """The Album pages screen: a print left out of the split is flagged, boxes you leave alone keep
+    their review when the split is saved, and re-checking never touches what you worked on."""
+    from family_archive.pages import uncovered
+    from family_archive.web import create_app
+    src = tmp_path / "scans"
+    src.mkdir()
+    page, boxes = _album_page()
+    cv2.imwrite(str(src / "page1.png"), page)
+    cv2.imwrite(str(src / "slide.jpg"), _scan(tilt=0.0))
+    region = lambda b: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, b[2] - b[0], b[3] - b[1], 0.0]
+    assert uncovered(page, [region(b) for b in boxes]) == []
+    missed = uncovered(page, [region(b) for b in boxes[:2]])          # third print in no box
+    assert len(missed) == 1 and abs(missed[0][0] - 860 / 1500) < 0.03 and abs(missed[0][3] - 1700 / 2000) < 0.03
+
+    proj = Project.create(tmp_path / "proj", src)
+    analyze(proj, use_faces=False, progress=lambda *_: None)
+    client = create_app(proj).test_client()
+    pg = client.get("/api/pages").get_json()
+    assert len(pg) == 1 and len(pg[0]["parts"]) == 3 and pg[0]["missed"] == [] and not pg[0]["checked"]
+    first = proj.get(pg[0]["parts"][0]["id"])
+    first.update(status="approved", note="mine")
+    proj.put(first)
+
+    # re-check: the slide is proposed again, the page is left alone because one of its pictures is reviewed
+    c = analyze(proj, use_faces=False, progress=lambda *_: None, recheck=True)
+    assert c["improved"] == 1 and c["skipped"] == 1 and proj.get(first["id"])["status"] == "approved"
+
+    # save the split with box 1 untouched, box 2 dropped and box 3 moved: 1 keeps its review, a print is now missed
+    b = [p["box"] for p in pg[0]["parts"]]
+    moved = [b[2][0] + 0.02, b[2][1], b[2][2], b[2][3]]
+    r = client.post(f"/api/item/{pg[0]['id']}/split", json={"boxes": [b[0], moved]}).get_json()
+    assert r["pictures"] == 1                                         # only the moved box was proposed afresh
+    pg = client.get("/api/pages").get_json()[0]
+    assert len(pg["parts"]) == 2 and pg["manual"] and pg["checked"] and len(pg["missed"]) == 1
+    kept = proj.get(pg["parts"][0]["id"])
+    assert kept["status"] == "approved" and kept["note"] == "mine"
+    assert proj.get(pg["parts"][1]["id"])["status"] == "pending"
+    assert analyze(proj, use_faces=False, progress=lambda *_: None, recheck=True)["skipped"] == 1   # hand split stays
+
+    assert client.post("/api/settings", json={"recheck_on_start": True}).get_json() == {"recheck_on_start": True}
+    assert client.get("/api/status").get_json()["settings"]["recheck_on_start"] is True
