@@ -9,12 +9,12 @@ import cv2
 from .imaging import (color_shift, apply_geometry, detect_crop, icc_profile, load_image, recipe_rotate,
                       write_proxy)
 from .learning import apply_prefs, learn
-from .pages import caption_year, extract_region, looks_patterned, split_page, uncovered
+from .pages import caption_year, extract_region, looks_patterned, split_page, split_plain, uncovered
 from .project import Project, blank_recipe, item_id
 
 # Raise this when the proposals get better. Pictures not yet reviewed are then re-proposed
 # on the next "analyse" (quickly, from their working copies); reviewed ones keep your decision.
-ANALYSIS_VERSION = 5
+ANALYSIS_VERSION = 6
 
 _YEAR = re.compile(r"(?<!\d)(18[5-9]\d|19\d\d|20\d\d)(?!\d)")
 
@@ -163,9 +163,9 @@ def analyze(proj: Project, use_faces: bool = True, force: bool = False, progress
         if pages == "never":
             return img, None
         img = load_image(path) if img is None else img
-        if pages != "always" and not looks_patterned(img):
-            return img, None
-        return img, split_page(img, _face_boxes(engine))
+        if pages == "always" or looks_patterned(img):
+            return img, split_page(img, _face_boxes(engine))
+        return img, split_plain(img)                 # several prints on plain paper, such as a black album page
 
     for n, path in enumerate(files, 1):
         rel = path.relative_to(proj.source).as_posix()

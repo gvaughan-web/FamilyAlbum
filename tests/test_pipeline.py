@@ -273,3 +273,46 @@ def test_page_review_missed_pictures_recheck_and_kept_reviews(tmp_path):
 
     assert client.post("/api/settings", json={"recheck_on_start": True}).get_json() == {"recheck_on_start": True}
     assert client.get("/api/status").get_json()["settings"]["recheck_on_start"] is True
+
+
+def _black_page():
+    """A black album page (slightly uneven, no pattern) with four white-bordered prints, one tilted."""
+    rng = np.random.default_rng(5)
+    h, w = 1500, 2000
+    page = np.clip(rng.normal(26, 2.0, (h, w, 3)) + [8, 2, 0], 0, 255).astype(np.uint8)
+    boxes = [(150, 120, 800, 620), (1100, 150, 1800, 640), (200, 820, 820, 1330), (1150, 850, 1750, 1350)]
+    for k, (x0, y0, x1, y1) in enumerate(boxes):
+        page[y0:y1, x0:x1] = 245
+        page[y0 + 25:y1 - 25, x0 + 25:x1 - 25] = _grain(y1 - y0 - 50, x1 - x0 - 50, (60 + 30 * k, 110, 150 - 20 * k), 30 + k)
+    tilted = cv2.warpAffine(page, cv2.getRotationMatrix2D((1450, 1100), 12, 1), (w, h), borderValue=(34, 28, 26))
+    page[700:, 1000:] = tilted[700:, 1000:]                    # only the last print is turned
+    page[330:350, 800:1100] = (120, 200, 230)                   # a strip of tape joining the first two
+    return page, boxes
+
+
+def test_prints_on_plain_black_paper_are_split(tmp_path):
+    from family_archive.pages import split_plain
+    page, boxes = _black_page()
+    parts = split_plain(page)
+    assert parts is not None and len(parts) == 4
+    for part, (x0, y0, x1, y1) in zip(parts[:3], boxes[:3]):
+        cx, cy, rw, rh, _ = part["region"]
+        assert abs(cx - (x0 + x1) / 2) < 25 and abs(cy - (y0 + y1) / 2) < 25
+        assert abs(rw - (x1 - x0)) < 50 and abs(rh - (y1 - y0)) < 50
+    assert abs(abs(parts[3]["region"][4]) - 12) < 2.5            # the turned print keeps its angle
+    # single pictures are left alone: a dark portrait background, a slide with black bars, a plain scan
+    portrait = np.full((1200, 900, 3), 30, np.uint8)
+    cv2.ellipse(portrait, (450, 500), (220, 300), 0, 0, 360, (150, 170, 200), -1)
+    cv2.rectangle(portrait, (250, 800), (650, 1200), (90, 60, 40), -1)
+    assert split_plain(portrait) is None
+    slide = np.zeros((1000, 1500, 3), np.uint8)
+    slide[:, 200:1300] = _grain(1000, 1100, (90, 110, 120), 9)
+    assert split_plain(slide) is None
+    assert split_plain(_scan(tilt=2.0)) is None
+    # in the app the page lands on the Album pages screen with its four pictures
+    src = tmp_path / "scans"
+    src.mkdir()
+    cv2.imwrite(str(src / "black.png"), page)
+    proj = Project.create(tmp_path / "proj", src)
+    c = analyze(proj, use_faces=False, progress=lambda *_: None)
+    assert c["pages"] == 1 and [i.get("kind") for i in proj.items()] == ["page"] + ["part"] * 4
