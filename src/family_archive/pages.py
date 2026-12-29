@@ -447,6 +447,34 @@ def split_page(img: np.ndarray, face_boxes_fn=None, read_captions: bool = True) 
              "caption": cap} for ((cx, cy), (rw, rh), ang), cap in zip(rects, captions)]
 
 
+def uncovered(img: np.ndarray, regions: list[list[float]]) -> list[list[float]]:
+    """Print-sized things on an album page that no picture box covers: possible missed photos.
+
+    Returns boxes as [x0, y0, x1, y1] fractions of the page. Caption strips are too thin to count.
+    """
+    H, W = img.shape[:2]
+    s = min(1.0, DETECT_HEIGHT / max(H, W))
+    sm = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 0.98 else img
+    if sm.dtype != np.uint8:
+        sm = (sm >> 8).astype(np.uint8)
+    h, w = sm.shape[:2]
+    fg, _ = _on_page(sm)
+    if fg.mean() > 0.85:
+        return []                                  # no album paper to tell pictures from: nothing to say
+    left = _prints_mask(fg).copy()
+    for cx, cy, rw, rh, ang in regions:
+        box = cv2.boxPoints(((cx * w / W, cy * h / H), (rw * w / W + 0.02 * w, rh * h / H + 0.02 * w), ang))
+        cv2.fillConvexPoly(left, np.round(box).astype(np.int32), 0)
+    left = cv2.morphologyEx(left, cv2.MORPH_OPEN, _k(60 * w / 1858.0))
+    n, _, stats, _ = cv2.connectedComponentsWithStats(left, 8)
+    out = []
+    for i in range(1, n):
+        x, y, bw, bh, area = stats[i]
+        if min(bw, bh) >= 0.07 * w and area >= 0.012 * h * w:
+            out.append([round(x / w, 4), round(y / h, 4), round((x + bw) / w, 4), round((y + bh) / h, 4)])
+    return out
+
+
 def extract_region(img: np.ndarray, region: list[float], pad: float = 0.0) -> np.ndarray:
     """Cut one picture out of the page, upright."""
     cx, cy, rw, rh, ang = region
