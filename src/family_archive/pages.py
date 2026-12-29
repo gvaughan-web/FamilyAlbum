@@ -56,6 +56,119 @@ def _lattice(lab: np.ndarray) -> tuple[np.ndarray, float, np.ndarray]:
     return mag, peak, mag / (np.sqrt(cv2.GaussianBlur(b * b, (0, 0), 10)) + 1e-3)
 
 
+def _plain_paper(sm: np.ndarray) -> np.ndarray | None:
+    """Plain album paper (or scanner lid) found by its colour: the most common smooth colour in the scan.
+
+    Returns a mask the size of `sm`, or None when no single plain colour covers a fair share of it.
+    Works when prints run to the edge of the scan, where looking only at the border would not.
+    """
+    h, w = sm.shape[:2]
+    s = min(1.0, 480.0 / max(h, w))
+    small = cv2.resize(sm, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else sm
+    lab = cv2.cvtColor(cv2.GaussianBlur(small, (0, 0), 1.5), cv2.COLOR_BGR2LAB).astype(np.int32)
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    rough = cv2.GaussianBlur(np.abs(gray - cv2.GaussianBlur(gray, (0, 0), 2)), (0, 0), 3)
+    smooth = rough < 5.0
+    if smooth.mean() < 0.08:
+        return None
+    q = (lab[..., 0] // 14) * 10000 + (lab[..., 1] // 8) * 100 + lab[..., 2] // 8
+    vals, counts = np.unique(q[smooth], return_counts=True)
+    seed = (q == vals[np.argmax(counts)]) & smooth
+    if seed.mean() < 0.025:
+        return None
+    c = np.median(lab[seed], axis=0)
+    tone = ((np.abs(lab[..., 0] - c[0]) <= 24) & (np.abs(lab[..., 1] - c[1]) <= 7)
+            & (np.abs(lab[..., 2] - c[2]) <= 9))
+    paper = tone & (rough < 9.0)
+    # right beside a print the paper is not "smooth" (the edge is in the way) but it is still paper:
+    # take every paper-coloured pixel joined to clearly plain paper, so narrow gaps between prints stay open
+    n, joined = cv2.connectedComponents(tone.astype(np.uint8), connectivity=4)
+    keep = np.unique(joined[paper])
+    paper = np.isin(joined, keep[keep > 0])
+    # a second plain colour that runs to the edge of the scan is background too: the scanner lid
+    # beside the page, or the part of the glass the page did not cover
+    hs, ws = paper.shape
+    rest = ((rough < 3.0) & ~paper).astype(np.uint8)
+    n, lab2, stats, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(rest, cv2.MORPH_OPEN, _k(5)), 8)
+    for i in range(1, n):
+        x, y, bw, bh, area = stats[i]
+        edge = x == 0 or y == 0 or x + bw == ws or y + bh == hs
+        if edge and area >= 0.03 * hs * ws:
+            m = lab2 == i
+            if lab[m].std(axis=0).max() < 6.0:
+                paper |= cv2.dilate(m.astype(np.uint8), _k(5)) > 0
+    return cv2.resize(paper.astype(np.uint8), (w, h), interpolation=cv2.INTER_NEAREST) > 0
+
+
+def split_plain(img: np.ndarray) -> list[dict] | None:
+    """Several separate prints lying on plain paper (a black album page, prints on the scanner glass).
+
+    Returns the same list as split_page, or None when the scan is not clearly such a page: at least
+    two clean rectangles must stand apart on the paper. Prints may be tilted.
+    """
+    h0, w0 = img.shape[:2]
+    s = min(1.0, 800.0 / max(h0, w0))
+    sm = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else img
+    if sm.dtype != np.uint8:
+        sm = (sm >> 8).astype(np.uint8)
+    paper = _plain_paper(sm)
+    if paper is None or not 0.05 <= paper.mean() <= 0.95:
+        return None
+    h, w = sm.shape[:2]
+    k = max(3, round(0.012 * max(h, w)))
+    closed = np.zeros((h, w), np.uint8)                       # everything that is not paper, holes filled in
+    contours, _ = cv2.findContours(cv2.morphologyEx((~paper).astype(np.uint8), cv2.MORPH_OPEN, _k(3)),
+                                   cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(closed, contours, -1, 1, -1)
+
+    def pieces(mask, opening):
+        """(rectangle, area, looks like a print) for each separate piece of the mask."""
+        n, lab, stats, _ = cv2.connectedComponentsWithStats(cv2.morphologyEx(mask, cv2.MORPH_OPEN, _k(opening)), 8)
+        out = []
+        for i in range(1, n):
+            x, y, bw, bh, area = stats[i]
+            if area < 0.004 * h * w:
+                continue
+            m = (lab[y:y + bh, x:x + bw] == i).astype(np.uint8)
+            (cx, cy), (rw, rh), ra = cv2.minAreaRect(cv2.findNonZero(m))
+            ang = (ra + 45) % 90 - 45
+            if abs(ra - ang) > 1:
+                rw, rh = rh, rw
+            ok = area >= 0.012 * h * w and min(rw, rh) >= 0.07 * min(h, w) and area >= 0.8 * rw * rh
+            rect = ((float(x + cx), float(y + cy)), (float(rw), float(rh)), float(ang)) if abs(ang) >= 1 \
+                else ((x + bw / 2.0, y + bh / 2.0), (float(bw), float(bh)), 0.0)
+            full = np.zeros((h, w), np.uint8)
+            full[y:y + bh, x:x + bw] = m
+            out.append((rect, float(area), ok, full))
+        return out
+
+    prints, lumps = [], []
+    for rect, area, ok, m in pieces(closed, 2 * k):
+        if ok:
+            prints.append((rect, area))
+            continue
+        apart = [p for p in pieces(m, 5 * k) if p[2]]        # neighbours joined by tape, a shadow or a caption
+        if len(apart) >= 1 and sum(p[1] for p in apart) >= 0.7 * area:
+            prints += [(r, a) for r, a, _, _ in apart]
+        else:
+            lumps.append((rect, area))
+    covered = sum(a for _, a in prints)
+    sizes = sorted((a for _, a in prints), reverse=True)
+    if len(prints) < 2 or covered < 0.8 * sum(a for _, a in lumps) or covered < 0.06 * h * w \
+            or sizes[1] < 0.3 * sizes[0]:                     # one picture and a scrap beside it is not a page
+        return None
+    for rect, area in lumps:                                  # picture-sized but not a clean rectangle:
+        if area >= 0.03 * h * w:                              # kept as a box so that nothing is lost
+            x, y, bw, bh = cv2.boundingRect(cv2.boxPoints(rect))
+            prints.append((((x + bw / 2, y + bh / 2), (bw, bh), 0.0), area))
+    rects = [r for r, _ in prints]
+    rects.sort(key=lambda r: (round(r[0][1] / (0.12 * h)), r[0][0]))
+    pad = 0.008 * max(h, w)
+    return [{"region": [round(float(cx) / s, 1), round(float(cy) / s, 1), round(float(rw + pad) / s, 1),
+                        round(float(rh + pad) / s, 1), round(float(ang), 2)], "caption": ""}
+            for (cx, cy), (rw, rh), ang in rects]
+
+
 def _on_page(sm: np.ndarray, face_boxes=()) -> tuple[np.ndarray, bool]:
     """Mask of everything lying on the album page (prints and caption strips). Second value: patterned paper?"""
     h, w = sm.shape[:2]
@@ -81,6 +194,8 @@ def _on_page(sm: np.ndarray, face_boxes=()) -> tuple[np.ndarray, bool]:
         strong = (mag > thr * 1.5) & (np.abs(bl[..., 1] - paper[1]) > 3.5) & (bl[..., 2] > paper[2] + 6) & (bl[..., 0] > 140)
         page = (dotted & papery) | (cv2.dilate(strong.astype(np.uint8), _k(9)) > 0)
     else:
+        page = _plain_paper(sm)
+    if page is None:
         t = max(6, round(min(h, w) * 0.02))
         ring = np.concatenate([bl[:t].reshape(-1, 3), bl[-t:].reshape(-1, 3), bl[:, :t].reshape(-1, 3), bl[:, -t:].reshape(-1, 3)])
         paper = np.median(ring, axis=0)
@@ -422,6 +537,8 @@ def split_page(img: np.ndarray, face_boxes_fn=None, read_captions: bool = True) 
     s = sm.shape[0] / H
     faces = face_boxes_fn(sm) if face_boxes_fn else ()
     fg, patterned = _on_page(sm, faces)
+    if not patterned:
+        return split_plain(img)
     prints = _prints_mask(fg)
     rects = _pictures(prints, sm)
     text = _text_boxes(sm, fg, prints) if read_captions else []
@@ -458,9 +575,10 @@ def uncovered(img: np.ndarray, regions: list[list[float]]) -> list[list[float]]:
     if sm.dtype != np.uint8:
         sm = (sm >> 8).astype(np.uint8)
     h, w = sm.shape[:2]
-    fg, _ = _on_page(sm)
+    fg, patterned = _on_page(sm)
     if fg.mean() > 0.85:
         return []                                  # no album paper to tell pictures from: nothing to say
+    gray = cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY)
     left = _prints_mask(fg).copy()
     for cx, cy, rw, rh, ang in regions:
         box = cv2.boxPoints(((cx * w / W, cy * h / H), (rw * w / W + 0.02 * w, rh * h / H + 0.02 * w), ang))
@@ -470,6 +588,8 @@ def uncovered(img: np.ndarray, regions: list[list[float]]) -> list[list[float]]:
     out = []
     for i in range(1, n):
         x, y, bw, bh, area = stats[i]
+        if patterned and (gray[y:y + bh, x:x + bw] > 200).mean() > 0.6:
+            continue                               # mostly white: a typed caption strip, not a photo
         if min(bw, bh) >= 0.07 * w and area >= 0.012 * h * w:
             out.append([round(x / w, 4), round(y / h, 4), round((x + bw) / w, 4), round((y + bh) / h, 4)])
     return out

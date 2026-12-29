@@ -114,7 +114,8 @@ Scan a whole album page and the analysis splits it into its separate prints. Eac
 - **Finding the prints.** Patterned album paper is recognised by its repeating pattern: wherever the pattern is missing, a print or caption strip is lying on the page. This finds white-bordered and pale prints as well as dark ones. Overlapping prints are separated where the outline steps.
 - **Captions.** Typed or printed caption strips are read with Tesseract and attached to the nearest print, preferring the print directly above the strip. A year in a caption ("Terry, Easter 1951") dates the picture and outranks folder names. Captions appear in the review screen, where you can correct them, in the library files' description, in `manifest.csv`, and on the video.
 - **What to check.** Captions are a best guess: a strip between two prints goes to the one above. A very pale or torn print can come out cut short; if a page splits badly, open the page under **Left out**, crop it by hand and approve it as one picture.
-- Plain (unpatterned) album paper is only split from the command line with `farchive analyze --pages always`. Untick the option on the Home page, or use `--pages never`, to treat every scan as a single picture.
+- **Plain paper.** Black or other plain album pages, and several loose prints scanned together, are split when at least two clean rectangles of similar size stand apart on the paper. Prints may be tilted. Prints that touch or overlap each other can come out as one box, and a page with almost no paper showing may not be recognised: fix those on the **Album pages** screen, or use **Split into pictures** on the scan. Handwritten captions on plain pages are not read.
+- Untick the option on the Home page, or use `--pages never`, to treat every scan as a single picture.
 
 ### The review screen
 
