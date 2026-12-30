@@ -153,9 +153,9 @@ class Jobs:
                     music = str(music_file)
                 self._note(job, "Preparing slides")
                 secs = float(params["seconds"]) if params.get("seconds") else None
-                build_video(proj, proj.output / name, person=person, seconds=secs,
+                build_video(proj, proj.output / name, person=person, seconds=secs, options=params.get("options"),
                             size=(1280, 720) if params.get("draft") else (1920, 1080),
-                            title=(params.get("title") or "Our Family").strip(), music=music,
+                            title=(params.get("title") or "").strip() or None, music=music,
                             limit=int(params["limit"]) if params.get("limit") else None, progress=progress)
                 result = f"Saved as {name} in the library."
                 job["link"] = f"/library/{name}"

@@ -451,3 +451,38 @@ def test_library_layouts_incremental_export_and_flagged_deletion(tmp_path):
     assert r["moved"] == 1 and not (src / "Box 2" / "b.png").exists()
     assert (proj.root / "deleted-scans" / "Box 2" / "b.png").exists() and proj.get(b["id"]) is None
     assert not (lib / "Box 2" / "undated" / "b.jpg").exists() and (src / "Box 2" / "c.png").exists()
+
+
+def test_video_options(tmp_path):
+    """The video follows the saved options: length per picture, title, section and closing slides,
+    straight cuts, what is written on each picture, and which pictures go in."""
+    import shutil, subprocess
+    import pytest
+    from family_archive.video import _timeline, build_video, video_options
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not installed")
+    src = tmp_path / "scans"
+    for folder in ("1955 Summer", "1962 Winter", "1968 Trip"):
+        (src / folder).mkdir(parents=True)
+        cv2.imwrite(str(src / folder / "a.png"), _scan(tilt=0.0))
+    proj = Project.create(tmp_path / "proj", src)
+    analyze(proj, use_faces=False, progress=lambda *_: None)
+    for it in proj.items():
+        it.update(status="approved", caption="At the lake")
+        proj.put(it)
+    kinds = lambda o: [p[0] for p in _timeline(proj, 320, 180, 10, video_options(proj, o), None)[0]]
+    assert kinds({}) == ["card", "card", "photo", "card", "photo", "photo"]            # title, 1950s, 1960s
+    assert kinds({"sections": "year"}) == ["card", "card", "photo", "card", "photo", "card", "photo"]
+    assert kinds({"sections": "none", "title_card": False, "end_text": "The End"}) == ["photo"] * 3 + ["card"]
+    assert kinds({"sections": "none", "title_card": False, "year_from": 1960}) == ["photo"] * 2
+    assert kinds({"sections": "none", "title_card": False, "limit": 1}) == ["photo"]
+    o = video_options(proj, {"seconds": "abc", "fade": 99, "text_size": "huge", "limit": "", "year_to": "1970"})
+    assert (o["seconds"], o["fade"], o["text_size"], o["limit"], o["year_to"]) == (4.5, 3.0, "medium", None, 1970)
+
+    # saved options are used; 3 pictures of 2 s with straight cuts and no other slides = 6 s
+    proj.set_meta("settings", {"video": {"seconds": 2, "fade": 0, "sections": "none", "title_card": False,
+                                        "motion": False, "show_caption": False, "show_year": False}})
+    out = build_video(proj, tmp_path / "v.mp4", size=(320, 180), fps=10, progress=lambda *_: None)
+    frames = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
+                             "stream=nb_read_frames", "-of", "csv=p=0", str(out)], capture_output=True, text=True)
+    assert int(frames.stdout.strip()) == 60

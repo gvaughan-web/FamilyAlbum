@@ -217,7 +217,16 @@ farchive video --years 1960-1985 --max 300 --seconds 4     # a slice, at most 30
 farchive video --person "Dad"                              # one person, eyes aligned, youngest to oldest
 ```
 
-Output is a 1080p, 24 frames a second H.264 `.mp4` that plays on phones, TVs and in messaging apps. Rendering time is nearly all video encoding and grows with the length: at 4.5 seconds a picture, 2,000 pictures make a 2.5 hour video. On the Home page, **Seconds per picture** shortens it and **Fast draft** renders at 720p, about twice as quick, for checking the order before the final run. Use `--size 3840x2160` for 4K and `--font /path/to/font.ttf` to change the title typeface. Use music you have the right to share.
+Output is a 1080p, 24 frames a second H.264 `.mp4` that plays on phones, TVs and in messaging apps. Rendering time is nearly all video encoding and grows with the length: at 4.5 seconds a picture, 2,000 pictures make a 2.5 hour video. On the Home page, **Seconds per picture** shortens it and **Fast draft** renders at 720p, about twice as quick, for checking the order before the final run.
+
+**Video options** on the Home page are saved with the project:
+
+- **Opening and closing**: title slide on or off, its second line (the span of years unless you type one), and an optional closing slide.
+- **Section slides**: one before each decade, one before each year, or none.
+- **On each picture**: caption, year, the names of the people recognised in it, and the text size.
+- **Movement**: the slow zoom on or off, and the cross-fade length (0 gives straight cuts).
+- **Which pictures**: a range of years, and a maximum number spread evenly over the years.
+- **Seconds per picture** for the family video and **Seconds per face** for a person's video. Use `--size 3840x2160` for 4K and `--font /path/to/font.ttf` to change the title typeface. Use music you have the right to share.
 
 ## How non-destructive works
 

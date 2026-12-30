@@ -80,6 +80,51 @@ def _card(lines: list[tuple[str, int]], w: int, h: int, font_path: str | None) -
     return img
 
 
+# How the family video is put together. Saved with the project (Home page, "Video options").
+VIDEO_DEFAULTS = {
+    "seconds": 4.5,          # how long each picture stays
+    "fade": 0.9,             # cross-fade between slides, seconds; 0 = straight cuts
+    "motion": True,          # slow zoom on each picture
+    "title_card": True, "title": "Our Family",
+    "subtitle": "",          # empty = the span of years, e.g. "1943 to 2001"
+    "sections": "decade",    # a slide announcing each "decade" or "year", or "none"
+    "end_text": "",          # a closing slide, e.g. "The End"; empty = none
+    "show_caption": True,    # the picture's caption (typed album labels, or yours)
+    "show_year": True,
+    "show_people": False,    # names of the people recognised in the picture
+    "text_size": "medium",   # small | medium | large
+    "year_from": None, "year_to": None,
+    "limit": None,           # at most this many pictures, spread evenly over the years
+}
+
+
+def video_options(proj: Project, given: dict | None = None) -> dict:
+    """Defaults, then what is saved with the project, then what was asked for this time; tidied."""
+    o = dict(VIDEO_DEFAULTS)
+    for src in ((proj.get_meta("settings") or {}).get("video") or {}, given or {}):
+        o.update({k: v for k, v in src.items() if k in VIDEO_DEFAULTS})
+
+    def num(v, lo, hi, default, kind=float):
+        try:
+            return min(hi, max(lo, kind(v)))
+        except (TypeError, ValueError):
+            return default
+    o["seconds"] = num(o["seconds"], 1.0, 30.0, 4.5)
+    o["fade"] = num(o["fade"], 0.0, 3.0, 0.9)
+    o["limit"] = num(o["limit"], 1, 100000, None, int) if o["limit"] not in (None, "", 0, "0") else None
+    for k in ("year_from", "year_to"):
+        o[k] = num(o[k], 1800, 2200, None, int) if o[k] not in (None, "") else None
+    if o["sections"] not in ("decade", "year", "none"):
+        o["sections"] = "decade"
+    if o["text_size"] not in ("small", "medium", "large"):
+        o["text_size"] = "medium"
+    for k in ("title", "subtitle", "end_text"):
+        o[k] = str(o[k] or "").strip()[:80]
+    for k in ("motion", "title_card", "show_caption", "show_year", "show_people"):
+        o[k] = bool(o[k])
+    return o
+
+
 class Slide:
     def __init__(self, canvas: np.ndarray, frames: int, zoom: tuple[float, float] = (1.0, 1.0), caption=None):
         self.canvas, self.frames, self.zoom, self.caption = canvas, frames, zoom, caption
@@ -101,42 +146,63 @@ def _picture(proj: Project, item: dict) -> np.ndarray:
     return img if item["status"] == "original" else apply_recipe(img, item["recipe"])
 
 
-def _timeline(proj, w, h, fps, seconds, title, font, limit, years, cards=True):
+def _timeline(proj, w, h, fps, o, font):
     items = chronological(proj)
-    if years:
-        items = [i for i in items if final_year(i)[0] and years[0] <= final_year(i)[0] <= years[1]]
+    limit = o["limit"]
+    if o["year_from"] or o["year_to"]:
+        lo, hi = o["year_from"] or 0, o["year_to"] or 9999
+        items = [i for i in items if final_year(i)[0] and lo <= final_year(i)[0] <= hi]
     if limit and len(items) > limit:
         items = [items[int(k * len(items) / limit)] for k in range(limit)]
     if not items:
         raise SystemExit("No approved pictures to put in the video yet.")
     dated = [final_year(i)[0] for i in items if final_year(i)[0]]
     span = f"{min(dated)} to {max(dated)}" if dated else ""
-    n = int(seconds * fps)
-    plan = [("card", [(title, h // 9), (span, h // 18)], int(3.5 * fps))]
-    decade = None
+    n = max(2, int(o["seconds"] * fps))
+    plan = []
+    if o["title_card"]:
+        lines = [(o["title"] or "Our Family", h // 9)]
+        if o["subtitle"] or span:
+            lines.append((o["subtitle"] or span, h // 18))
+        plan.append(("card", lines, int(3.5 * fps)))
+    section = None
     for it in items:
         y, src = final_year(it)
-        if not cards:
-            pass
-        elif y and y // 10 != decade:
-            decade = y // 10
-            plan.append(("card", [(f"{decade * 10}s", h // 6)], int(2.2 * fps)))
-        elif not y and decade != "undated":
-            decade = "undated"
-            plan.append(("card", [("Undated", h // 8)], int(2.2 * fps)))
+        if o["sections"] != "none":
+            key = (y // 10 if o["sections"] == "decade" else y) if y else "undated"
+            if key != section:
+                section = key
+                text = "Undated" if not y else f"{y // 10 * 10}s" if o["sections"] == "decade" else str(y)
+                plan.append(("card", [(text, h // 6 if y else h // 8)], int(2.2 * fps)))
         plan.append(("photo", it, n))
+    if o["end_text"]:
+        plan.append(("card", [(o["end_text"], h // 9)], int(3.5 * fps)))
+    names = {}
+    if o["show_people"]:
+        for f in load_faces(proj):
+            if f["person"]:
+                names.setdefault(f["item"], set()).add(f["person"])
+    text_h = {"small": h // 30, "medium": h // 22, "large": h // 15}[o["text_size"]]
 
     def build(k):
         kind, payload, frames = plan[k]
         if kind == "card":
             return Slide(_card(payload, w, h, font), frames)
         y, src = final_year(payload)
-        label = (("c. " if src == "estimated" else "") + str(y)) if y else ""
-        note = (payload.get("caption") or "").replace(" / ", ", ")
+        year = (("c. " if src == "estimated" else "") + str(y)) if y and o["show_year"] else ""
+        note = (payload.get("caption") or "").replace(" / ", ", ") if o["show_caption"] else ""
+        who = ", ".join(sorted(names.get(payload["id"], ())))
+        if who and who.lower() not in note.lower():
+            note = f"{note} · {who}" if note else who
+        room = {"small": 90, "medium": 64, "large": 44}[o["text_size"]]
+        if len(note) > room:
+            note = note[:room - 3].rstrip() + "..."
+        label = year
         if note:
-            note = note if len(note) <= 64 else note[:61].rstrip() + "..."
-            label = note if (not y or str(y) in note) else f"{note}  ({label})"
-        cap = _text_layer(label, h // 22, font) if label else None
+            label = note if (not year or str(y) in note) else f"{note}  ({year})"
+        cap = _text_layer(label, text_h, font) if label else None
+        if not o["motion"]:
+            return Slide(_canvas(_picture(proj, payload), w, h), frames, caption=cap)
         cw, ch = int(w * 1.08), int(h * 1.08)
         return Slide(_canvas(_picture(proj, payload), cw, ch), frames,
                      (1.0, 1.08) if k % 2 else (1.08, 1.0), cap)
@@ -194,8 +260,11 @@ def _person(proj, w, h, fps, seconds, name, font):
 
 def build_video(proj: Project, out: str | Path, person: str | None = None, seconds: float | None = None,
                 fade: float | None = None, size: tuple[int, int] = (1920, 1080), fps: int = 24,
-                title: str = "Our Family", music: str | None = None, font: str | None = None,
-                limit: int | None = None, years: tuple[int, int] | None = None, progress=print) -> Path:
+                title: str | None = None, music: str | None = None, font: str | None = None,
+                limit: int | None = None, years: tuple[int, int] | None = None, options: dict | None = None,
+                progress=print) -> Path:
+    """options: see VIDEO_DEFAULTS. The older arguments (seconds, fade, title, limit, years) still work
+    and win over the saved options when given."""
     if not shutil.which("ffmpeg"):
         raise SystemExit("ffmpeg is not installed (macOS: brew install ffmpeg).")
     w, h = size
@@ -205,10 +274,16 @@ def build_video(proj: Project, out: str | Path, person: str | None = None, secon
         seconds, fade = seconds or 1.8, 0.7 if fade is None else fade
         plan, build = _person(proj, w, h, fps, seconds, person, font)
     else:
-        seconds, fade = seconds or 4.5, 0.9 if fade is None else fade
-        plan, build = _timeline(proj, w, h, fps, seconds, title, font, limit, years)
-    nf = max(1, int(fade * fps))
-    nf = min(nf, min(p[2] for p in plan) // 2 - 1)
+        given = dict(options or {})
+        for key, val in (("seconds", seconds), ("fade", fade), ("limit", limit), ("title", title),
+                         ("year_from", years[0] if years else None), ("year_to", years[1] if years else None)):
+            if val is not None:
+                given[key] = val
+        o = video_options(proj, given)
+        fade = o["fade"]
+        plan, build = _timeline(proj, w, h, fps, o, font)
+    nf = int(fade * fps)
+    nf = max(0, min(nf, min(p[2] for p in plan) // 2 - 1))
     total = sum(p[2] for p in plan) - nf * (len(plan) - 1)
     part = out.with_name(out.stem + ".part.mp4")   # written here first, so a stopped run keeps the old video
     # Encoding is where the time goes (about four fifths of it), so: frames handed over as they are

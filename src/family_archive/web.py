@@ -16,6 +16,7 @@ from .dates import estimate_years
 from .analyze import ANALYSIS_VERSION, _face_boxes, parts_of, propose, store_page, untouched
 from .dupes import duplicates_view
 from .export import LAYOUTS
+from .video import video_options
 from .trash import drop_library_copies, flagged, forget
 from .faces import SPLIT, clusters_view, merge_clusters
 from .imaging import icc_profile
@@ -91,6 +92,7 @@ def create_app(proj: Project) -> Flask:
             "recheck": sum(1 for i in items if i.get("av", 1) < ANALYSIS_VERSION and i["status"] == "pending"
                            and i["recipe"] == i["proposed"]),
             "learned": describe(proj.get_meta("prefs")), "settings": proj.get_meta("settings") or {},
+            "video": video_options(proj),
             "redo": sum(1 for i in items if i.get("kind") != "page" and untouched(i)),
             "pages": sum(1 for i in items if i.get("kind") == "page"),
             "pages_look": sum(1 for i in items if i.get("kind") == "page" and i.get("missed") and not i.get("checked")),
@@ -246,6 +248,8 @@ def create_app(proj: Project) -> Flask:
             s["recheck_on_start"] = bool(body["recheck_on_start"])
         if body.get("layout") in LAYOUTS:
             s["layout"] = body["layout"]
+        if isinstance(body.get("video"), dict):
+            s["video"] = video_options(proj, body["video"])
         proj.set_meta("settings", s)
         return jsonify(s)
 

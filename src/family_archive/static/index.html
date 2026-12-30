@@ -247,16 +247,37 @@
     <p class="dim">A timeline of every approved picture in date order, or one person through the years.</p>
     <div class="row">
       <label>Title <input id="optTitle" value="Our Family" size="22"></label>
+      <label>Seconds per picture <input id="optSecs" type="number" min="1" max="30" step="0.5" value="4.5" style="width:70px"></label>
       <label>Music <select id="optMusic"><option value="">None</option></select></label>
       <button class="ok job" id="runVideo">Make family video</button>
     </div>
-    <div class="row">
-      <label>Seconds per picture <input id="optSecs" type="number" min="1" max="15" step="0.5" value="4.5" style="width:70px"></label>
-      <label><input type="checkbox" id="optDraft"> Fast draft (720p, about twice as quick)</label>
-      <span id="vidLen" class="dim"></span>
-    </div>
+    <details id="vidOpts"><summary>Video options</summary>
+      <div class="row"><strong style="width:120px">Opening</strong>
+        <label><input type="checkbox" id="voTitleCard"> Title slide</label>
+        <label>Second line <input id="voSubtitle" size="26" placeholder="the years covered, e.g. 1943 to 2001"></label>
+        <label>Closing slide <input id="voEnd" size="18" placeholder="none, or e.g. The End"></label></div>
+      <div class="row"><strong style="width:120px">Section slides</strong>
+        <label><select id="voSections"><option value="decade">One before each decade</option><option value="year">One before each year</option><option value="none">None</option></select></label></div>
+      <div class="row"><strong style="width:120px">On each picture</strong>
+        <label><input type="checkbox" id="voCaption"> Caption</label>
+        <label><input type="checkbox" id="voYear"> Year</label>
+        <label><input type="checkbox" id="voPeople"> Names of the people in it</label>
+        <label>Text size <select id="voText"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label></div>
+      <div class="row"><strong style="width:120px">Movement</strong>
+        <label><input type="checkbox" id="voMotion"> Slow zoom on each picture</label>
+        <label>Cross-fade <input id="voFade" type="number" min="0" max="3" step="0.1" style="width:64px"> seconds (0 = straight cuts)</label></div>
+      <div class="row"><strong style="width:120px">Which pictures</strong>
+        <label>From year <input id="voFrom" type="number" min="1800" max="2200" style="width:80px" placeholder="first"></label>
+        <label>to <input id="voTo" type="number" min="1800" max="2200" style="width:80px" placeholder="last"></label>
+        <label>At most <input id="voLimit" type="number" min="1" style="width:80px" placeholder="all"> pictures, spread evenly</label></div>
+      <div class="row"><strong style="width:120px">Speed</strong>
+        <label><input type="checkbox" id="optDraft"> Fast draft (720p, about twice as quick)</label></div>
+      <p class="dim">These choices are saved with your project.</p>
+    </details>
+    <p id="vidLen" class="dim"></p>
     <div class="row">
       <label>Person <select id="optPerson"></select></label>
+      <label>Seconds per face <input id="optFaceSecs" type="number" min="0.5" max="10" step="0.1" value="1.8" style="width:64px"></label>
       <button class="ok job" id="runPerson">Make their video</button>
     </div>
     <p class="dim">For music, put audio files in a folder called <code>music</code> inside your results folder.</p>
@@ -943,8 +964,13 @@ async function refresh() {
   $('sTrash').textContent = st.delete ? `${plural(st.delete, 'picture')} flagged for deletion.` : 'Nothing is flagged.';
   $('trashLib').disabled = $('trashShow').disabled = !st.delete;
   if (document.activeElement !== $('optLayout')) $('optLayout').value = st.settings.layout || 'source';
-  { const n = st.approved + st.original, secs = n * (parseFloat($('optSecs').value) || 4.5), h = Math.floor(secs / 3600), m = Math.round(secs % 3600 / 60);
-    $('vidLen').textContent = n ? `${n} pictures make a video of about ${h ? h + ' h ' : ''}${m} min.` : ''; }
+  if (!voLoaded) { voLoaded = true; const v = st.video;
+    $('optTitle').value = v.title; $('optSecs').value = v.seconds; $('voTitleCard').checked = v.title_card; $('voSubtitle').value = v.subtitle; $('voEnd').value = v.end_text;
+    $('voSections').value = v.sections; $('voCaption').checked = v.show_caption; $('voYear').checked = v.show_year; $('voPeople').checked = v.show_people; $('voText').value = v.text_size;
+    $('voMotion').checked = v.motion; $('voFade').value = v.fade; $('voFrom').value = v.year_from || ''; $('voTo').value = v.year_to || ''; $('voLimit').value = v.limit || ''; }
+  { const lim = parseInt($('voLimit').value) || 0, all = st.approved + st.original, n = lim ? Math.min(lim, all) : all, ranged = $('voFrom').value || $('voTo').value;
+    const secs = n * Math.max(0.5, (parseFloat($('optSecs').value) || 4.5) - (parseFloat($('voFade').value) || 0)), h = Math.floor(secs / 3600), m = Math.round(secs % 3600 / 60);
+    $('vidLen').textContent = n ? `${ranged ? 'Up to ' : ''}${n} pictures make a video of about ${h ? h + ' h ' : ''}${m} min${ranged ? ' (fewer with the year range)' : ''}.` : ''; }
   $('sDup').textContent = !st.dupes_searched ? 'Not searched yet.' : st.dupes ? `${plural(st.dupes, 'photograph')} found more than once, waiting for your choice.` : 'No duplicates waiting.';
   $('sRe').textContent = st.redo ? `${plural(st.redo, 'picture')} not approved or adjusted yet would be re-checked.` : 'Nothing to re-check: every picture is approved, adjusted or left out.';
   if (document.activeElement !== $('optRestart')) $('optRestart').checked = !!st.settings.recheck_on_start;
@@ -980,14 +1006,19 @@ $('runRecheck').onclick = () => run('recheck', {faces: $('optFaces').checked, pa
 $('optRestart').onchange = () => api('/api/settings', {recheck_on_start: $('optRestart').checked});
 $('runExport').onclick = () => run('export', {format: $('optFormat').value, layout: $('optLayout').value});
 $('optLayout').onchange = () => api('/api/settings', {layout: $('optLayout').value});
-$('runVideo').onclick = () => run('video', {title: $('optTitle').value, music: $('optMusic').value, seconds: $('optSecs').value, draft: $('optDraft').checked});
-$('optSecs').oninput = () => refresh();
+let voLoaded = false;
+const videoOptions = () => ({title: $('optTitle').value, seconds: $('optSecs').value, title_card: $('voTitleCard').checked, subtitle: $('voSubtitle').value, end_text: $('voEnd').value,
+  sections: $('voSections').value, show_caption: $('voCaption').checked, show_year: $('voYear').checked, show_people: $('voPeople').checked, text_size: $('voText').value,
+  motion: $('voMotion').checked, fade: $('voFade').value, year_from: $('voFrom').value, year_to: $('voTo').value, limit: $('voLimit').value});
+['optTitle', 'optSecs', 'voTitleCard', 'voSubtitle', 'voEnd', 'voSections', 'voCaption', 'voYear', 'voPeople', 'voText', 'voMotion', 'voFade', 'voFrom', 'voTo', 'voLimit']
+  .forEach(id => $(id).addEventListener('change', async () => { await api('/api/settings', {video: videoOptions()}); refresh(); }));
+$('runVideo').onclick = async () => { await api('/api/settings', {video: videoOptions()}); run('video', {options: videoOptions(), music: $('optMusic').value, draft: $('optDraft').checked}); };
 $('runQc').onclick = () => run('quality');
 $('trashLib').onclick = async () => { const r = await api('/api/trash/library', {}); $('sTrash').textContent = `${r.removed} library ${r.removed === 1 ? 'copy' : 'copies'} removed.`; };
 $('trashShow').onclick = async () => { await tab('photos'); $('filter').value = 'delete'; page = 0; render(); };
 let qc = null;
 async function showCheck(which) { await tab('photos'); $('filter').value = 'qc:' + which; $('folder').value = ''; page = 0; render(); }
-$('runPerson').onclick = () => { if ($('optPerson').value) run('video', {person: $('optPerson').value, music: $('optMusic').value}); };
+$('runPerson').onclick = () => { if ($('optPerson').value) run('video', {person: $('optPerson').value, music: $('optMusic').value, seconds: $('optFaceSecs').value, draft: $('optDraft').checked}); };
 $('actStop').onclick = async () => { await api('/api/job/stop', {}); refresh(); };
 $('relearn').onclick = async () => { const r = await api('/api/learn', {}); $('learned').textContent = r.text; };
 $('report').onclick = async () => {
