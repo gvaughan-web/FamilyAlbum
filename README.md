@@ -174,20 +174,40 @@ Estimated years show as "c. 1974" in the video. **Treat them as a first guess.**
 
 ### The library
 
-`farchive export` writes to `<project>/library`:
+**Build library** (or `farchive export`) writes to `<project>/library`. Choose the folder layout on the Home page (or `--layout`):
 
 ```
-library/
-  1960s/1968/1968_scan0042.jpg
-  1970s/1974/1974_scan0107.jpg
-  undated/<original folder>/scan0311.jpg
-  manifest.csv        one row per picture: original file, year, where the year came from, people, recipe
+Same folders as the scans (default, "source")     library/1975 Wedding/scan0042.jpg
+Scan folders with a year inside ("source_year")   library/1975 Wedding/1975/scan0042.jpg
+By decade and year ("date")                       library/1970s/1975/1975_scan0042.jpg
+manifest.csv   one row per picture: original file, library file, year, where the year came from, people, recipe
 ```
 
+- **It only does what changed.** Each run writes just the pictures that are new or that you changed since the last run (a new crop, a new year, a caption). Go back to an approved picture, adjust it, build again: that one file is replaced, the rest are reported as unchanged.
+- **Adding scans later.** Drop new files into the scans folder and press Analyse: only the new files are analysed, and nothing you already reviewed is touched. Build library then writes only those.
+- **Changing the layout** moves the existing files to their new folders instead of making them again, and removes folders left empty.
 - `--format tiff` keeps 16-bit depth for archival copies; the default is high quality JPEG. The scan's colour profile is embedded in JPEGs.
-- `--layout source` mirrors your scan folders instead of sorting by date.
 - With exiftool installed, each copy gets its year and the names of the people in it, so Apple Photos, digiKam, Immich and similar apps can sort and search the library.
-- Export only writes inside the library folder. If a picture's year changes, its copy moves; if you un-approve it, its copy is removed. Your scans are untouched throughout.
+- Export only writes inside the library folder. If you un-approve a picture, its copy is removed. Your scans are untouched throughout.
+
+### Quality check
+
+**Run quality check** on the Home page looks for photographs about to be lost, and changes nothing:
+
+- scans treated as one picture that look like they hold several (a missed page of prints)
+- pictures you left out, or flagged for deletion, of which no other copy is kept
+- album pages with something photo-sized in no box, and pages not finished
+- pictures still to review, and approved pictures not yet in the library
+
+Each finding is a button that opens exactly those pictures, where **Select** lets you send them back to review or re-run them. The first check works on the small working copies, so it finds prints on plain paper; patterned album paper is recognised when the scan is analysed.
+
+### Deleting scans you do not want
+
+**Flag for deletion** (in the editor, or for many pictures with Select) only marks a picture. Then, on the Home page:
+
+- **Remove their library copies now** deletes the exported copies.
+- The scans are **moved, not destroyed**: double-click **Family Album - remove flagged scans.bat** (the app in Docker can only read the scans folder). It lists what is flagged, asks you to type YES, and moves those files into `deleted-scans` inside the results folder, keeping their sub-folders. Look through it and delete that folder yourself when you are sure. Without Docker: `farchive purge --yes`.
+- A picture cut from an album page has no scan of its own: only its library copy goes, the page stays.
 
 ### The video
 
@@ -197,11 +217,11 @@ farchive video --years 1960-1985 --max 300 --seconds 4     # a slice, at most 30
 farchive video --person "Dad"                              # one person, eyes aligned, youngest to oldest
 ```
 
-Output is a 1080p H.264 `.mp4` that plays on phones, TVs and in messaging apps. Use `--size 3840x2160` for 4K and `--font /path/to/font.ttf` to change the title typeface. Use music you have the right to share.
+Output is a 1080p, 24 frames a second H.264 `.mp4` that plays on phones, TVs and in messaging apps. Rendering time is nearly all video encoding and grows with the length: at 4.5 seconds a picture, 2,000 pictures make a 2.5 hour video. On the Home page, **Seconds per picture** shortens it and **Fast draft** renders at 720p, about twice as quick, for checking the order before the final run. Use `--size 3840x2160` for 4K and `--font /path/to/font.ttf` to change the title typeface. Use music you have the right to share.
 
 ## How non-destructive works
 
-- The scans folder is never opened for writing. `init` refuses to put the project or library inside it.
+- The scans folder is never opened for writing by analyse, review, export or video. `init` refuses to put the project or library inside it. The one exception is the step you run yourself to remove scans you flagged for deletion, which moves them to a holding folder.
 - The project folder holds `archive.db` (recipes, decisions, faces, names), `proxy/` (screen-size working copies), `thumbs/` (grid thumbnails) and `faces/` (face thumbnails). Delete the project folder and you are back to just your scans.
 - A recipe is plain data, for example:
   `{"rot": 90, "flip": false, "angle": -1.2, "crop": [0.10, 0.10, 0.90, 0.90], "enhance": {"strength": 0.8, "color": true, "contrast": true}}`

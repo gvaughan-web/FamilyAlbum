@@ -39,9 +39,11 @@ def main(argv=None) -> None:
     cmd("faces", "find and group faces (then name them on the People page)")
     cmd("dates", "estimate years from named people's ages and folder names")
 
+    p = cmd("purge", "move scans flagged for deletion out of the scans folder and drop their library copies")
+    p.add_argument("--yes", action="store_true", help="really do it (without this, only reports)")
     p = cmd("export", "write the organised library from approved pictures")
     p.add_argument("--format", choices=["jpg", "tiff", "png"], default="jpg")
-    p.add_argument("--layout", choices=["date", "source"], default="date",
+    p.add_argument("--layout", choices=["source", "source_year", "date"], default=None,
                    help="date: decade/year folders; source: mirror the scan folders")
     p.add_argument("--quality", type=int, default=95)
 
@@ -88,6 +90,16 @@ def main(argv=None) -> None:
     elif a.cmd == "dates":
         from .dates import estimate_years
         print(f"Updated the estimated year of {estimate_years(proj)} pictures.")
+    elif a.cmd == "purge":
+        from .trash import flagged, purge
+        todo = flagged(proj)
+        print(f"{len(todo['scans'])} flagged scans would be moved to {proj.root / 'deleted-scans'}; "
+              f"{len(todo['parts'])} flagged album-page pictures only leave the library.")
+        if not a.yes:
+            print("Nothing done. Run again with --yes to do it.")
+        else:
+            r = purge(proj)
+            print(f"{r['moved']} scans moved to {r['folder']}, {r['failed']} could not be moved.")
     elif a.cmd == "export":
         from .export import export
         c = export(proj, a.format, a.layout, a.quality, progress=throttled())

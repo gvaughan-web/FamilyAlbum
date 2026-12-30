@@ -26,7 +26,7 @@
   .card .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; color:var(--dim); }
   .dot { width:9px; height:9px; border-radius:50%; flex:none; background:#666; }
   .dot.approved { background:var(--ok); } .dot.original { background:var(--accent); }
-  .dot.excluded { background:var(--bad); } .dot.pending.attention { background:var(--warn); }
+  .dot.excluded { background:var(--bad); } .dot.delete { background:#fff; outline:2px solid var(--bad); } .dot.pending.attention { background:var(--warn); }
   #detail { position:fixed; inset:0; background:var(--bg); z-index:10; display:none; flex-direction:column; }
   #detail.open { display:flex; }
   #views { flex:1; min-height:0; display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:10px; }
@@ -152,6 +152,9 @@
     <option value="approved">Approved</option>
     <option value="original">Keep original</option>
     <option value="excluded">Left out</option>
+    <option value="delete">Flagged for deletion</option>
+    <option value="qc:several">Check: may hold several pictures</option>
+    <option value="qc:lonely">Check: left out, no kept copy</option>
     <option value="all">Everything</option>
   </select>
   <select id="folder" aria-label="Folder"><option value="">All folders</option></select>
@@ -170,6 +173,7 @@
   <button id="selPending" title="Put them back under To review, keeping their current settings">Back to review</button>
   <button id="selRerun" title="Check each scan for separate pictures again (page split), then propose rotation, crop and enhancement afresh. They go back under To review.">Re-run page split + crop and fix</button>
   <button id="selExclude">Leave out</button>
+  <button id="selDelete" title="Mark for deletion from the scans folder and the library. Nothing is removed until you confirm on the Home page.">Flag for deletion</button>
   <button id="selDone">Done</button>
 </div>
 
@@ -211,6 +215,19 @@
     <p id="sDup" class="stat"></p>
     </div><div class="act"><button class="ok job" id="runDupes">Find duplicates</button><button id="goDupes">Open duplicates</button></div></div>
 
+  <div class="step"><span class="num">✓</span><div class="body">
+    <h3>Quality check</h3>
+    <p class="dim">A second look so that no photograph is lost: scans treated as one picture that look like they hold several, pictures you left out of which no other copy is kept, album pages with something in no box or not finished, and approved pictures not yet in the library. It changes nothing.</p>
+    <p id="sQc" class="stat"></p>
+    <div id="qcLinks" class="row"></div>
+    </div><div class="act"><button class="ok job" id="runQc">Run quality check</button></div></div>
+
+  <div class="step" id="trashStep"><span class="num">🗑</span><div class="body">
+    <h3>Flagged for deletion</h3>
+    <p class="dim">Use <b>Flag for deletion</b> on a picture (or on many with Select). Nothing is removed until you do it here. Library copies are removed by the button. The scans themselves are moved, not destroyed: into a folder called <code>deleted-scans</code> inside your results folder, by double-clicking <b>Family Album - remove flagged scans.bat</b> on the PC (the app itself can only read your scans). Empty that folder yourself when you are sure. A picture cut from an album page only leaves the library; the page scan stays.</p>
+    <p id="sTrash" class="stat"></p>
+    </div><div class="act"><button id="trashLib">Remove their library copies now</button><button id="trashShow">Show flagged pictures</button></div></div>
+
   <div class="step"><span class="num">3</span><div class="body">
     <h3>Find and name people</h3>
     <p class="dim">Groups faces that look alike. Name each group and add birth years so pictures can be dated.</p>
@@ -219,8 +236,9 @@
 
   <div class="step"><span class="num">4</span><div class="body">
     <h3>Build the library</h3>
-    <p class="dim">Writes approved pictures into decade and year folders inside your results folder. Safe to repeat after any change.</p>
+    <p class="dim">Writes approved pictures into the library inside your results folder. Safe to repeat: only pictures that are new, or that you changed since last time, are written again. Changing the folder layout moves the existing files.</p>
     <p id="s4" class="stat"></p>
+    <label>Folders <select id="optLayout"><option value="source">Same folders as the scans</option><option value="source_year">Scan folders, with a year folder inside each</option><option value="date">By decade and year</option></select></label>
     <label>Format <select id="optFormat"><option value="jpg">JPEG (smaller, for sharing)</option><option value="tiff">TIFF (largest, archival)</option><option value="png">PNG</option></select></label>
     </div><div class="act"><button class="ok job" id="runExport">Build library</button></div></div>
 
@@ -231,6 +249,11 @@
       <label>Title <input id="optTitle" value="Our Family" size="22"></label>
       <label>Music <select id="optMusic"><option value="">None</option></select></label>
       <button class="ok job" id="runVideo">Make family video</button>
+    </div>
+    <div class="row">
+      <label>Seconds per picture <input id="optSecs" type="number" min="1" max="15" step="0.5" value="4.5" style="width:70px"></label>
+      <label><input type="checkbox" id="optDraft"> Fast draft (720p, about twice as quick)</label>
+      <span id="vidLen" class="dim"></span>
     </div>
     <div class="row">
       <label>Person <select id="optPerson"></select></label>
@@ -352,6 +375,7 @@
     <label>Note <input id="note" size="22" placeholder="what was wrong? (for tuning)" maxlength="500"></label>
     <span class="spacer"></span>
     <button id="exclude" title="Leave out of the library (X)">Leave out</button>
+    <button id="flagDelete" title="Mark this picture for deletion from the scans folder and the library. Nothing is removed until you confirm on the Home page.">Flag for deletion</button>
     <button id="keep" title="Use the scan exactly as it is (O)">Keep original</button>
     <button id="approve" class="ok" title="Approve (A)">Approve</button>
     <button id="close" title="Back to grid (Esc)">Close</button>
@@ -380,6 +404,7 @@ function matches(it, f) {
   const folder = $('folder').value;
   if (folder && it.folder !== folder) return false;
   if (f === 'all') return true;
+  if (f.startsWith('qc:')) return !!qc && (qc[f.slice(3)] || []).includes(it.id);
   if (f === 'attention') return it.status === 'pending' && it.attention;
   return it.status === f;
 }
@@ -412,7 +437,7 @@ function render() {
   const f = $('filter').value;
   shown = items.filter(it => matches(it, f));
   const c = s => items.filter(i => i.status === s).length;
-  $('counts').textContent = `${c('pending')} to review · ${c('approved')} approved · ${c('original')} kept as scanned · ${c('excluded')} left out`;
+  $('counts').textContent = `${c('pending')} to review · ${c('approved')} approved · ${c('original')} kept as scanned · ${c('excluded')} left out` + (c('delete') ? ` · ${c('delete')} flagged for deletion` : '');
   const pages = Math.max(1, Math.ceil(shown.length / PAGE));
   page = Math.min(Math.max(0, page), pages - 1);
   const grid = $('grid'), frag = document.createDocumentFragment();
@@ -421,7 +446,7 @@ function render() {
   grid.appendChild(frag);
   pager($('pagerTop'), pages); pager($('pagerBottom'), pages);
   $('selCount').textContent = `${picked.size} selected`;
-  ['selApprove', 'selPending', 'selRerun', 'selExclude'].forEach(id => $(id).disabled = !picked.size);
+  ['selApprove', 'selPending', 'selRerun', 'selExclude', 'selDelete'].forEach(id => $(id).disabled = !picked.size);
 }
 // ---- mass select on the photos page
 function setSelecting(on) {
@@ -445,6 +470,7 @@ const selStatus = async (status, word) => {
 };
 $('selApprove').onclick = () => selStatus('approved', 'Approve'); $('selPending').onclick = () => selStatus('pending', 'Send back to review');
 $('selExclude').onclick = () => selStatus('excluded', 'Leave out');
+$('selDelete').onclick = () => selStatus('delete', 'Flag for deletion');
 $('selRerun').onclick = async () => {
   const ids = [...picked]; if (!ids.length) return;
   if (!confirm(`Run the automatic work again on ${ids.length} ${ids.length === 1 ? 'picture' : 'pictures'}?\n\nEach scan is checked for separate pictures again, then rotation, crop and enhancement are proposed afresh. Your own adjustments to these pictures are replaced and they go back under To review. An album page is split afresh, so the pictures on it also go back to review.`)) return;
@@ -509,7 +535,7 @@ function show() {
   $('after').src = `/img/${it.id}/after?v=${it.rev}`;
   const nx = shown[cur + 1];   // fetch the next picture ahead of time so stepping through is instant
   if (nx) { new Image().src = `/img/${nx.id}/before?v=${nx.rev}`; new Image().src = `/img/${nx.id}/after?v=${nx.rev}`; }
-  $('afterLabel').textContent = it.status === 'original' ? 'Keeping the original scan' : it.status === 'approved' ? 'Approved' : it.status === 'excluded' ? 'Left out' : (it.edited ? 'Your adjustment' : 'Proposed');
+  $('afterLabel').textContent = it.status === 'original' ? 'Keeping the original scan' : it.status === 'approved' ? 'Approved' : it.status === 'excluded' ? 'Left out' : it.status === 'delete' ? 'Flagged for deletion' : (it.edited ? 'Your adjustment' : 'Proposed');
   $('title').textContent = `${cur + 1} / ${shown.length} · ${it.relpath}`;
   $('flags').innerHTML = it.flags.map(f => `<span class="${['no_faces','rotated','album_page'].includes(f) ? 'info' : ''}">${FLAG_TEXT[f] || f}</span>`).join('');
   $('angle').value = r.angle; $('angleV').textContent = (+r.angle).toFixed(1) + '°';
@@ -664,6 +690,7 @@ const decide = status => { if (cropping) send({recipe:{crop}}); send({status}, t
 $('approve').onclick = () => decide('approved');
 $('keep').onclick = () => decide('original');
 $('exclude').onclick = () => decide('excluded');
+$('flagDelete').onclick = () => decide('delete');
 $('prev').onclick = () => { if (cur > 0) { cur--; setCropping(false); if (splitting) setSplitting(false); show(); } };
 $('next').onclick = () => { if (cur < shown.length - 1) { cur++; setCropping(false); if (splitting) setSplitting(false); show(); } };
 $('close').onclick = closeDetail;
@@ -748,7 +775,7 @@ const place = (el, b) => { el.style.left = b[0] * 100 + '%'; el.style.top = b[1]
 const needsLook = p => p.missed.length > 0 && !p.checked;
 const waiting = p => p.parts.filter(x => x.status === 'pending').length;
 const unfinished = p => !p.checked || waiting(p) > 0;
-const STATUS_TEXT = { pending:'to review', approved:'approved', original:'kept as scanned', excluded:'left out' };
+const STATUS_TEXT = { pending:'to review', approved:'approved', original:'kept as scanned', excluded:'left out', delete:'flagged for deletion' };
 async function loadPages() { pages = await api('/api/pages'); renderPages(); }
 function renderPages() {
   pshown = pages.filter(p => pfilter === 'all' || (pfilter === 'open' ? unfinished(p) : needsLook(p)));
@@ -900,6 +927,24 @@ async function refresh() {
   $('s1').textContent = `${plural(st.scans_found, 'scan')} in your folder · ${st.analysed} analysed` + (fresh ? ` · ${fresh} new` : '') + (st.recheck ? ` · ${st.recheck} unreviewed pictures will get improved crop suggestions` : '') + (!fresh && !st.recheck && st.scans_found ? ' · all up to date' : '');
   $('s2').textContent = st.analysed ? `${st.pending} to review (${st.attention} with warnings) · ${st.approved} approved · ${st.original} kept as scanned · ${st.excluded} left out` : 'Nothing analysed yet.';
   $('s2p').textContent = st.pages ? `${plural(st.pages, 'album page')} split into pictures` + (st.pages_open ? ` · ${st.pages_open} not finished (not checked, or pictures still to review)` : ' · all finished') + (st.pages_look ? ` · ${st.pages_look} may have a missed picture` : '') : '';
+  qc = st.qc; const links = $('qcLinks'); links.innerHTML = '';
+  if (!qc) $('sQc').textContent = 'Not run yet.';
+  else {
+    const clean = !qc.several.length && !qc.lonely.length && !qc.missed && !qc.open && !qc.waiting;
+    $('sQc').textContent = `Last run ${qc.made.replace('T', ' ')}. ` + (clean ? 'Nothing found: every scan is accounted for.' : 'Found:');
+    const add = (n, text, go) => { if (!n) return; const b = document.createElement('button'); b.textContent = `${n} ${text}`; b.onclick = go; links.appendChild(b); };
+    add(qc.several.length, 'scans that may hold several pictures', () => showCheck('several'));
+    add(qc.lonely.length, 'left-out pictures with no kept copy', () => showCheck('lonely'));
+    add(qc.missed, 'album pages with a possible missed picture', async () => { await tab('pages'); pfilter = 'look'; renderPages(); });
+    add(qc.open, 'album pages not finished', async () => { await tab('pages'); pfilter = 'open'; renderPages(); });
+    add(qc.waiting, 'pictures still to review', async () => { await tab('photos'); $('filter').value = 'pending'; render(); });
+    if (qc.stale) { const sp = document.createElement('span'); sp.className = 'dim'; sp.textContent = `${qc.stale} approved pictures are not in the library yet: press Build library.`; links.appendChild(sp); }
+  }
+  $('sTrash').textContent = st.delete ? `${plural(st.delete, 'picture')} flagged for deletion.` : 'Nothing is flagged.';
+  $('trashLib').disabled = $('trashShow').disabled = !st.delete;
+  if (document.activeElement !== $('optLayout')) $('optLayout').value = st.settings.layout || 'source';
+  { const n = st.approved + st.original, secs = n * (parseFloat($('optSecs').value) || 4.5), h = Math.floor(secs / 3600), m = Math.round(secs % 3600 / 60);
+    $('vidLen').textContent = n ? `${n} pictures make a video of about ${h ? h + ' h ' : ''}${m} min.` : ''; }
   $('sDup').textContent = !st.dupes_searched ? 'Not searched yet.' : st.dupes ? `${plural(st.dupes, 'photograph')} found more than once, waiting for your choice.` : 'No duplicates waiting.';
   $('sRe').textContent = st.redo ? `${plural(st.redo, 'picture')} not approved or adjusted yet would be re-checked.` : 'Nothing to re-check: every picture is approved, adjusted or left out.';
   if (document.activeElement !== $('optRestart')) $('optRestart').checked = !!st.settings.recheck_on_start;
@@ -933,8 +978,15 @@ $('runFaces').onclick = () => run('faces');
 $('runDupes').onclick = () => run('duplicates');
 $('runRecheck').onclick = () => run('recheck', {faces: $('optFaces').checked, pages: $('optPages').checked});
 $('optRestart').onchange = () => api('/api/settings', {recheck_on_start: $('optRestart').checked});
-$('runExport').onclick = () => run('export', {format: $('optFormat').value});
-$('runVideo').onclick = () => run('video', {title: $('optTitle').value, music: $('optMusic').value});
+$('runExport').onclick = () => run('export', {format: $('optFormat').value, layout: $('optLayout').value});
+$('optLayout').onchange = () => api('/api/settings', {layout: $('optLayout').value});
+$('runVideo').onclick = () => run('video', {title: $('optTitle').value, music: $('optMusic').value, seconds: $('optSecs').value, draft: $('optDraft').checked});
+$('optSecs').oninput = () => refresh();
+$('runQc').onclick = () => run('quality');
+$('trashLib').onclick = async () => { const r = await api('/api/trash/library', {}); $('sTrash').textContent = `${r.removed} library ${r.removed === 1 ? 'copy' : 'copies'} removed.`; };
+$('trashShow').onclick = async () => { await tab('photos'); $('filter').value = 'delete'; page = 0; render(); };
+let qc = null;
+async function showCheck(which) { await tab('photos'); $('filter').value = 'qc:' + which; $('folder').value = ''; page = 0; render(); }
 $('runPerson').onclick = () => { if ($('optPerson').value) run('video', {person: $('optPerson').value, music: $('optMusic').value}); };
 $('actStop').onclick = async () => { await api('/api/job/stop', {}); refresh(); };
 $('relearn').onclick = async () => { const r = await api('/api/learn', {}); $('learned').textContent = r.text; };

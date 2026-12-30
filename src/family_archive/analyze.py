@@ -16,7 +16,7 @@ from .project import Project, blank_recipe, item_id
 
 # Raise this when the proposals get better. Pictures not yet reviewed are then re-proposed
 # on the next "analyse" (quickly, from their working copies); reviewed ones keep your decision.
-ANALYSIS_VERSION = 6
+ANALYSIS_VERSION = 7
 
 _YEAR = re.compile(r"(?<!\d)(18[5-9]\d|19\d\d|20\d\d)(?!\d)")
 

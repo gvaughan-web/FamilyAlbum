@@ -80,11 +80,11 @@ def test_originals_never_change(tmp_path):
         assert it["status"] == "pending" and it["year_hint"] == 1968
         it["status"] = "approved"
         proj.put(it)
-    c = export(proj, fmt="tiff", progress=lambda *_: None)
+    c = export(proj, fmt="tiff", layout="date", progress=lambda *_: None)
     assert c["written"] == 2
     out = proj.output / "1960s" / "1968" / "1968_b.tif"
     assert cv2.imread(str(out), cv2.IMREAD_UNCHANGED).dtype == np.uint16
-    assert export(proj, fmt="tiff", progress=lambda *_: None)["unchanged"] == 2
+    assert export(proj, fmt="tiff", layout="date", progress=lambda *_: None)["unchanged"] == 2
     assert before == {p.name: hashlib.md5(p.read_bytes()).hexdigest() for p in src.iterdir()}
     assert apply_recipe(_scan(), proj.items()[0]["recipe"]).shape[0] < 420
 
@@ -191,7 +191,7 @@ def test_album_page_items_and_export(tmp_path):
     for it in items[1:]:
         it["status"] = "approved"
         proj.put(it)
-    assert export(proj, progress=lambda *_: None)["written"] == 3
+    assert export(proj, layout="date", progress=lambda *_: None)["written"] == 3
     assert sorted(p.name for p in (proj.output / "1950s" / "1955").iterdir()) == [
         "1955_page1_01.jpg", "1955_page1_02.jpg", "1955_page1_03.jpg"]
     assert analyze(proj, use_faces=False, progress=lambda *_: None)["skipped"] == 1   # nothing redone
@@ -384,3 +384,70 @@ def test_bulk_review_duplicates_and_person_merge(tmp_path):
     cards = clusters_view(proj)
     assert len(cards) == 1 and cards[0]["name"] == "Terry" and cards[0]["count"] == 4
     assert "Baby Terry" not in proj.people() and "Terry" in proj.people()
+
+
+def test_library_layouts_incremental_export_and_flagged_deletion(tmp_path):
+    """The library mirrors the scan folders by default; only changed pictures are written again; a new
+    layout moves files instead of making them again; new scans do not redo old work; flagged scans are
+    moved to a holding folder, never destroyed."""
+    from family_archive.trash import flagged, purge
+    from family_archive.quality import quality_check
+    src = tmp_path / "scans"
+    (src / "1975 Wedding").mkdir(parents=True)
+    (src / "Box 2").mkdir()
+    cv2.imwrite(str(src / "1975 Wedding" / "a.png"), _scan(tilt=0.0))
+    other = np.full((900, 1300, 3), 240, np.uint8)
+    other[120:780, 150:1150] = _grain(660, 1000, (70, 140, 90), 21)
+    cv2.imwrite(str(src / "Box 2" / "b.png"), other)
+    proj = Project.create(tmp_path / "proj", src)
+    quiet = lambda *_: None
+    analyze(proj, use_faces=False, progress=quiet)
+    for it in proj.items():
+        it["status"] = "approved"
+        proj.put(it)
+    lib = proj.output
+    assert export(proj, progress=quiet)["written"] == 2
+    assert (lib / "1975 Wedding" / "a.jpg").exists() and (lib / "Box 2" / "b.jpg").exists()
+    assert export(proj, progress=quiet) == {"written": 0, "unchanged": 2, "moved": 0, "failed": 0, "exiftool": True} \
+        or export(proj, progress=quiet)["unchanged"] == 2
+
+    # re-adjust one approved picture: only that one is written again
+    a = next(i for i in proj.items() if i["relpath"].endswith("a.png"))
+    before = (lib / "Box 2" / "b.jpg").stat().st_mtime_ns
+    a["recipe"] = dict(a["recipe"], crop=[0.2, 0.2, 0.8, 0.8])
+    proj.put(a)
+    c = export(proj, progress=quiet)
+    assert c["written"] == 1 and c["unchanged"] == 1 and (lib / "Box 2" / "b.jpg").stat().st_mtime_ns == before
+
+    # a new scan: analyse touches nothing old, export writes just the new one
+    cv2.imwrite(str(src / "Box 2" / "c.png"), _scan(tilt=0.5))
+    counts = analyze(proj, use_faces=False, progress=quiet)
+    assert counts["new"] == 1 and proj.get(a["id"])["status"] == "approved" and proj.get(a["id"])["recipe"]["crop"] == [0.2, 0.2, 0.8, 0.8]
+    new = next(i for i in proj.items() if i["relpath"].endswith("c.png"))
+    new["status"] = "approved"
+    proj.put(new)
+    c = export(proj, progress=quiet)
+    assert c["written"] == 1 and c["unchanged"] == 2
+
+    # another layout: files are moved, not made again, and the old folders are tidied away
+    c = export(proj, layout="date", progress=quiet)
+    assert c["moved"] == 3 and c["written"] == 0
+    assert (lib / "1970s" / "1975" / "1975_a.jpg").exists() and not (lib / "1975 Wedding").exists()
+    proj.set_meta("settings", {"layout": "source_year"})
+    assert export(proj, progress=quiet)["moved"] == 3 and (lib / "1975 Wedding" / "1975" / "a.jpg").exists()
+
+    # quality check: a left-out picture with no kept copy is reported
+    b = next(i for i in proj.items() if i["relpath"].endswith("b.png"))
+    b["status"] = "excluded"
+    proj.put(b)
+    qc = quality_check(proj, progress=quiet)
+    assert b["id"] in qc["lonely"] and qc["several"] == [] and qc["waiting"] == 0
+
+    # flag for deletion: the scan is moved to the holding folder, its library copy and record go
+    b["status"] = "delete"
+    proj.put(b)
+    assert flagged(proj) == {"scans": ["Box 2/b.png"], "parts": []}
+    r = purge(proj, progress=quiet)
+    assert r["moved"] == 1 and not (src / "Box 2" / "b.png").exists()
+    assert (proj.root / "deleted-scans" / "Box 2" / "b.png").exists() and proj.get(b["id"]) is None
+    assert not (lib / "Box 2" / "undated" / "b.jpg").exists() and (src / "Box 2" / "c.png").exists()

@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
-STATUSES = ("pending", "approved", "original", "excluded")
+STATUSES = ("pending", "approved", "original", "excluded", "delete")   # delete = flagged for deletion
 # Flags that mean "a person should look at this before it is approved".
 ATTENTION = {"orientation_uncertain", "big_crop", "strong_color_fix"}
 

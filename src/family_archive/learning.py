@@ -116,7 +116,10 @@ def correction_report(proj: Project, max_images: int = 80) -> tuple[Path, int]:
     folder = proj.root / "feedback"
     folder.mkdir(exist_ok=True)
     out = folder / f"corrections-{datetime.datetime.now():%Y%m%d-%H%M}.zip"
-    noted = sorted(cases, key=lambda c: (not c["note"], not c["manual_split"]))
+    def change(c):                                         # the biggest crop corrections teach the most
+        a, b = c["proposed"].get("crop") or [0, 0, 1, 1], c["final"].get("crop") or [0, 0, 1, 1]
+        return max(abs(x - y) for x, y in zip(a, b))
+    noted = sorted(cases, key=lambda c: (not c["note"], c["kind"] == "page", -change(c)))
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("corrections.json", json.dumps({"made": datetime.datetime.now().isoformat(timespec="minutes"),
                                                    "prefs": proj.get_meta("prefs"), "cases": cases}, indent=1))

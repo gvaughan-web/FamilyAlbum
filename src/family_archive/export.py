@@ -26,7 +26,9 @@ def _dest(proj: Project, item: dict, ext: str, layout: str) -> Path:
         return proj.output / f"{year // 10 * 10}s" / str(year) / f"{year}_{stem}{ext}"
     if layout == "date":
         return proj.output / "undated" / rel.parent / f"{stem}{ext}"
-    return proj.output / rel.parent / f"{stem}{ext}"
+    if layout == "source_year":                      # your scan folders, with a year folder inside each
+        return proj.output / rel.parent / (str(year) if year else "undated") / f"{stem}{ext}"
+    return proj.output / rel.parent / f"{stem}{ext}"  # "source": the same folders as the scans
 
 
 def _tag(path: Path, year: int | None, people: list[str], src: Path, caption: str = "") -> None:
@@ -42,8 +44,16 @@ def _tag(path: Path, year: int | None, people: list[str], src: Path, caption: st
     subprocess.run(cmd, check=False, capture_output=True)
 
 
-def export(proj: Project, fmt: str = "jpg", layout: str = "date", quality: int = 95,
+LAYOUTS = ("source", "source_year", "date")
+
+
+def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: int = 95,
            progress=print) -> dict:
+    """Write or refresh the library. Only pictures that are new or that you changed are written again;
+    when only the folder layout changed, the existing files are moved instead of made again."""
+    layout = layout or (proj.get_meta("settings") or {}).get("layout") or "source"
+    if layout not in LAYOUTS:
+        raise SystemExit(f"Unknown library layout '{layout}'.")
     ext = {"jpg": ".jpg", "tiff": ".tif", "png": ".png"}[fmt]
     exiftool = shutil.which("exiftool")
     people_by_item: dict[str, set] = {}
@@ -52,7 +62,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str = "date", quality: int =
             people_by_item.setdefault(f["item"], set()).add(f["person"])
     proj.output.mkdir(parents=True, exist_ok=True)
     items = proj.items(("approved", "original"))
-    rows, counts, used = [], {"written": 0, "unchanged": 0, "failed": 0}, set()
+    rows, counts, used = [], {"written": 0, "unchanged": 0, "moved": 0, "failed": 0}, set()
     last: dict = {"path": None, "img": None}
 
     def source_image(it: dict, src: Path):
@@ -72,14 +82,22 @@ def export(proj: Project, fmt: str = "jpg", layout: str = "date", quality: int =
         year, year_src = final_year(it)
         people = sorted(people_by_item.get(it["id"], []))
         caption = it.get("caption") or ""
-        sig = hashlib.sha1(json.dumps([it["sig"], it["status"], it["recipe"], str(dest), fmt, quality, year,
-                                       people, caption, it.get("region")], sort_keys=True).encode()).hexdigest()
+        content = hashlib.sha1(json.dumps([it["sig"], it["status"], it["recipe"], dest.suffix, fmt, quality, year,
+                                           people, caption, it.get("region")], sort_keys=True).encode()).hexdigest()
+        sig = hashlib.sha1((content + str(dest)).encode()).hexdigest()
         prev = it.get("exported") or {}
         try:
+            old = Path(prev["path"]) if prev.get("path") else None
             if prev.get("sig") == sig and dest.exists():
                 counts["unchanged"] += 1
+            elif prev.get("content") == content and old and old != dest and old.exists() \
+                    and proj.output in old.parents and not dest.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)       # same picture, new place: just move it
+                shutil.move(str(old), str(dest))
+                it["exported"] = {"sig": sig, "content": content, "path": str(dest)}
+                proj.put(it)
+                counts["moved"] += 1
             else:
-                old = Path(prev["path"]) if prev.get("path") else None
                 if old and old != dest and old.exists() and proj.output in old.parents:
                     old.unlink()
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -91,7 +109,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str = "date", quality: int =
                                quality=quality, icc=icc_profile(src))
                 if exiftool:
                     _tag(dest, year, people, src, caption)
-                it["exported"] = {"sig": sig, "path": str(dest)}
+                it["exported"] = {"sig": sig, "content": content, "path": str(dest)}
                 proj.put(it)
                 counts["written"] += 1
         except Exception as e:
@@ -102,7 +120,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str = "date", quality: int =
                      year or "", year_src, "; ".join(people), caption, json.dumps(it["recipe"])])
         progress(f"exported {n}/{len(items)}")
     # remove library copies of pictures that are no longer approved
-    for it in proj.items(("pending", "excluded")):
+    for it in proj.items(("pending", "excluded", "delete")):
         prev = it.get("exported") or {}
         old = Path(prev["path"]) if prev.get("path") else None
         if old and old.exists() and proj.output in old.parents:

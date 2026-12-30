@@ -15,6 +15,8 @@ from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 from .dates import estimate_years
 from .analyze import ANALYSIS_VERSION, _face_boxes, parts_of, propose, store_page, untouched
 from .dupes import duplicates_view
+from .export import LAYOUTS
+from .trash import drop_library_copies, flagged, forget
 from .faces import SPLIT, clusters_view, merge_clusters
 from .imaging import icc_profile
 from .jobs import Jobs, log
@@ -94,6 +96,7 @@ def create_app(proj: Project) -> Flask:
             "pages_look": sum(1 for i in items if i.get("kind") == "page" and i.get("missed") and not i.get("checked")),
             "pages_open": sum(1 for i in items if i.get("kind") == "page" and (
                 not i.get("checked") or any(p["status"] == "pending" for p in parts_of(proj, i["relpath"])))),
+            "delete": count["delete"], "qc": proj.get_meta("qc"),
             "dupes": len(duplicates_view(proj)), "dupes_searched": proj.get_meta("dupes") is not None,
             "faces": faces, "faces_named": named, "people": sorted(proj.people()),
             "exported": exported, "videos": videos, "music": music,
@@ -199,6 +202,23 @@ def create_app(proj: Project) -> Flask:
             log("review", f"{len(out)} pictures set to {status}")
         return jsonify({"items": out})
 
+    @app.get("/api/trash")
+    def trash_list():
+        """What is flagged for deletion. Read by the PC-side helper that moves the scans away."""
+        return jsonify(flagged(proj))
+
+    @app.post("/api/trash/library")
+    def trash_library():
+        return jsonify({"removed": drop_library_copies(proj)})
+
+    @app.post("/api/trash/removed")
+    def trash_removed():
+        """The helper has moved these scans out of the scans folder: forget them (only if really gone)."""
+        files = [str(f) for f in (request.get_json(force=True) or {}).get("files") or []]
+        n = forget(proj, files)
+        log("review", f"{n} flagged scans removed from the project")
+        return jsonify({"forgotten": n})
+
     @app.get("/api/duplicates")
     def duplicates():
         return jsonify({"searched": proj.get_meta("dupes") is not None,
@@ -224,6 +244,8 @@ def create_app(proj: Project) -> Flask:
         body = request.get_json(force=True) or {}
         if "recheck_on_start" in body:
             s["recheck_on_start"] = bool(body["recheck_on_start"])
+        if body.get("layout") in LAYOUTS:
+            s["layout"] = body["layout"]
         proj.set_meta("settings", s)
         return jsonify(s)
 
