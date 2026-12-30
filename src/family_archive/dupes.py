@@ -111,9 +111,9 @@ def duplicates_view(proj: Project) -> list[list[dict]]:
     out = []
     for g in data.get("groups", []):
         its = [i for i in (proj.get(x) for x in g) if i]
-        if tuple(sorted(i["id"] for i in its)) in ignored or sum(i["status"] != "excluded" for i in its) < 2:
+        if tuple(sorted(i["id"] for i in its)) in ignored or sum(i["status"] not in ("excluded", "delete") for i in its) < 2:
             continue
-        its.sort(key=lambda i: (i["status"] == "excluded", -(i.get("w") or 0) * (i.get("h") or 0), i["relpath"]))
+        its.sort(key=lambda i: (i["status"] in ("excluded", "delete"), -(i.get("w") or 0) * (i.get("h") or 0), i["relpath"]))
         out.append(its)
     out.sort(key=lambda g: g[0]["relpath"])
     return out

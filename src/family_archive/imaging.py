@@ -163,7 +163,34 @@ def _classes(small: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     return bright, dark, border
 
 
-def _peel(bright: np.ndarray, dark: np.ndarray, border: list[np.ndarray]) -> list[int]:
+def _edges(small: np.ndarray) -> tuple[list[np.ndarray], list[np.ndarray]]:
+    """For each side (left, top, right, bottom), line by line from that edge inwards:
+    how much of the line is a hard step across it, and how much of it is colourless.
+    A scanner's own frame shows as a few colourless lines ending in a step right across the picture."""
+    blur = cv2.GaussianBlur(small, (5, 5), 0)
+    g = cv2.cvtColor(blur, cv2.COLOR_BGR2GRAY).astype(np.int16)
+    grey = (blur.max(axis=2).astype(np.int16) - blur.min(axis=2)) <= 22
+    rows, cols = np.zeros(g.shape[0], np.float32), np.zeros(g.shape[1], np.float32)
+    rows[2:-2] = (np.abs(g[4:] - g[:-4]) > 14).mean(axis=1)
+    cols[2:-2] = (np.abs(g[:, 4:] - g[:, :-4]) > 14).mean(axis=0)
+    gr, gc = grey.mean(axis=1), grey.mean(axis=0)
+    return [cols, rows, cols[::-1], rows[::-1]], [gc, gr, gc[::-1], gr[::-1]]
+
+
+def _frame_strip(step: np.ndarray) -> int:
+    """Depth of a scanner frame along this side: lines close to the edge with a hard step across nearly
+    the whole width, much harder than the picture further in. 0 when there is none."""
+    n = len(step)
+    reach = max(8, int(n * 0.06))
+    inside = float(np.median(step[reach:2 * reach]))
+    end, hits = 0, 0
+    for i in range(2, reach):
+        if step[i] >= max(0.6, inside + 0.2):
+            end, hits = i, hits + 1
+    return end + 3 if hits >= 2 else 0
+
+
+def _peel(bright: np.ndarray, dark: np.ndarray, border: list[np.ndarray], small: np.ndarray | None = None) -> list[int]:
     """Trim background bands side by side. Returns [x0, y0, x1, y1] in pixels.
 
     Works from each edge inwards: lines that are almost entirely background are
@@ -174,7 +201,7 @@ def _peel(bright: np.ndarray, dark: np.ndarray, border: list[np.ndarray]) -> lis
     h, w = bright.shape
     box = [0, 0, w, h]
 
-    def depth(fb: np.ndarray, fd: np.ndarray) -> int:
+    def depth(fb: np.ndarray, fd: np.ndarray, line_ok: bool = False, dark_ok: bool = True) -> int:
         n = len(fb)
         ok = np.maximum(fb, fd) >= 0.9          # a line that is nearly all one kind of background
         k, gap, tail = max(4, round(n * 0.02)), 2, max(3, round(n * 0.01))
@@ -191,14 +218,45 @@ def _peel(bright: np.ndarray, dark: np.ndarray, border: list[np.ndarray]) -> lis
         for d in range(rim + max(3, round(n * 0.012)), int(n * 0.45)):
             if not ok[d - 1] or good[d - 1] - before < 0.7 * (d - rim):
                 continue
-            after_b, after_d = fb[d + gap:d + gap + k].mean(), fd[d + gap:d + gap + k].mean()
             end_b, end_d = fb[max(0, d - tail):d].mean(), fd[max(0, d - tail):d].mean()
-            # bands on the neighbouring sides lift every line a little, so judge the drop, not the level
-            if (end_b >= 0.6 and after_b <= max(0.35, end_b - 0.35)) or \
-               (end_d >= 0.6 and after_d <= max(0.65, end_d - 0.2) and after_b <= 0.35):
-                best = d
+            # a print lying a little crooked ends its band over many lines: look further in as well
+            for far in (gap, gap + round(n * 0.015), gap + round(n * 0.03)):
+                after_b, after_d = fb[d + far:d + far + k].mean(), fd[d + far:d + far + k].mean()
+                # bands on the neighbouring sides lift every line a little, so judge the drop, not the level;
+                # further in, the drop has to be deeper (a hilly horizon under a white sky also fades slowly)
+                if (end_b >= 0.6 and after_b <= (max(0.35, end_b - 0.35) if far == gap else end_b - 0.55)) or \
+                   (dark_ok and end_d >= 0.6 and after_d <= max(0.65, end_d - 0.2) and after_b <= 0.35):
+                    best = d
+                    if far > gap and end_b >= 0.6:                 # crooked edge: cut in the middle of it
+                        half = (end_b + after_b) / 2
+                        best = d + next((j for j in range(far + 1) if fb[d + j] < half), 0)
+                    break
+        if not best and line_ok:
+            # white lid above a white sky: no drop, but the edge of the print still shows as a thin line
+            # across the band. Trusted only when a neighbouring side has already shown there is a lid.
+            run = 0
+            for d in range(rim, int(n * 0.3)):
+                if fb[d] >= 0.9:
+                    run += 1
+                    continue
+                reach = round(n * 0.025) + 2
+                thin = next((j for j in range(1, reach) if fb[d + j] >= 0.9), 0)
+                if run >= max(8, round(n * 0.04)) and thin and fb[d:d + thin].min() <= 0.75 \
+                        and fb[d + thin:d + thin + k].mean() >= 0.85:
+                    best = d + thin // 2
+                break
         return best
 
+    framed, frame_side = False, [False] * 4
+    if small is not None:                                    # the scanner's own frame, before anything else
+        steps, greys = _edges(small)
+        for side in range(4):
+            n = _frame_strip(steps[side])
+            if n:
+                box[side] += n if side < 2 else -n
+                framed = True
+                frame_side[side] = True
+    banded = [False] * 4
     for _ in range(3):
         changed = False
         for side in range(4):
@@ -206,17 +264,21 @@ def _peel(bright: np.ndarray, dark: np.ndarray, border: list[np.ndarray]) -> lis
             lit = bright | (border[side] & ~dark)                 # this side's own plain colour counts as background
             b, d = lit[y0:y1, x0:x1], dark[y0:y1, x0:x1]
             if b.shape[0] < 20 or b.shape[1] < 20:
-                return [0, 0, w, h]
+                return [0, 0, w, h, False]
             axis = 0 if side in (0, 2) else 1          # left/right look at columns, top/bottom at rows
             fb, fd = b.mean(axis=axis), d.mean(axis=axis)
             if side >= 2:
                 fb, fd = fb[::-1], fd[::-1]
-            n = depth(fb, fd)
+            lid = (banded[1] or banded[3]) if side in (0, 2) else (banded[0] or banded[2])
+            # past a scanner frame the picture starts: a dark stretch there is the picture, not a mount
+            n = depth(fb, fd, lid, not frame_side[side])
             if n:
+                banded[side] = True
                 box[side] += n if side < 2 else -n
                 changed = True
         if not changed:
             break
+    box.append(framed)
     return box
 
 
@@ -235,11 +297,12 @@ def detect_crop(img: np.ndarray) -> tuple[float, list[float], list[str]]:
     h, w = small.shape[:2]
     bright, dark, border = _classes(small)
     found = _tilted_rect(bright | dark | np.logical_or.reduce(border), w, h)
+    framed = False
     if found is not None:
         tilt, (x0, y0, x1, y1) = found
     else:
         tilt = 0.0
-        x0, y0, x1, y1 = _peel(bright, dark, border)
+        x0, y0, x1, y1, framed = _peel(bright, dark, border, small)
         if [x0, y0, x1, y1] == [0, 0, w, h]:
             return none
     inset = 0.006 * max(h, w) + (2 if tilt else 0)
@@ -247,7 +310,7 @@ def detect_crop(img: np.ndarray) -> tuple[float, list[float], list[str]]:
             (x1 - inset) / w if x1 < w else 1.0, (y1 - inset) / h if y1 < h else 1.0]
     crop = [float(np.clip(c, 0, 1)) for c in crop]
     cw, ch = crop[2] - crop[0], crop[3] - crop[1]
-    if cw <= 0.05 or ch <= 0.05 or (cw > 0.975 and ch > 0.975 and tilt == 0.0):
+    if cw <= 0.05 or ch <= 0.05 or (cw > 0.975 and ch > 0.975 and tilt == 0.0 and not framed):
         return none
     flags: list[str] = []
     if cw * ch < 0.35:

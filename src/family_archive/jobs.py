@@ -14,7 +14,7 @@ from collections import deque
 
 from .project import Project
 
-LABELS = {"analyze": "Analysing scans", "reprocess": "Re-running the selected pictures", "duplicates": "Looking for duplicates", "recheck": "Re-checking unapproved pictures", "faces": "Finding faces", "export": "Building the library",
+LABELS = {"analyze": "Analysing scans", "reprocess": "Re-running the selected pictures", "duplicates": "Looking for duplicates", "quality": "Quality check", "recheck": "Re-checking unapproved pictures", "faces": "Finding faces", "export": "Building the library",
           "video": "Making the video"}
 _COUNT = re.compile(r"(\d+)/(\d+)")
 
@@ -123,6 +123,9 @@ class Jobs:
                 n = find_duplicates(proj, progress=progress)
                 result = f"{n} groups of look-alike pictures found. Review them on the Duplicates page." if n \
                     else "No duplicates found."
+            elif kind == "quality":
+                from .quality import quality_check, summary
+                result = summary(quality_check(proj, progress=progress))
             elif kind == "faces":
                 from .dates import estimate_years
                 from .faces import scan_faces
@@ -134,9 +137,10 @@ class Jobs:
                 from .dates import estimate_years
                 from .export import export
                 estimate_years(proj)
-                c = export(proj, fmt=params.get("format", "jpg"), layout=params.get("layout", "date"),
+                c = export(proj, fmt=params.get("format", "jpg"), layout=params.get("layout") or None,
                            progress=progress)
-                result = f"{c['written']} written, {c['unchanged']} unchanged, {c['failed']} failed."
+                result = (f"{c['written']} written, {c['moved']} moved to their new folder, "
+                          f"{c['unchanged']} unchanged, {c['failed']} failed.")
             else:
                 from .video import build_video
                 person = (params.get("person") or "").strip() or None
@@ -148,7 +152,9 @@ class Jobs:
                         raise SystemExit("Music must be a file in the project's music folder.")
                     music = str(music_file)
                 self._note(job, "Preparing slides")
-                build_video(proj, proj.output / name, person=person,
+                secs = float(params["seconds"]) if params.get("seconds") else None
+                build_video(proj, proj.output / name, person=person, seconds=secs,
+                            size=(1280, 720) if params.get("draft") else (1920, 1080),
                             title=(params.get("title") or "Our Family").strip(), music=music,
                             limit=int(params["limit"]) if params.get("limit") else None, progress=progress)
                 result = f"Saved as {name} in the library."

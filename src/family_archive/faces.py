@@ -82,7 +82,7 @@ class FaceEngine:
 def scan_faces(proj: Project, engine: FaceEngine | None = None, progress=print) -> int:
     """Detect faces in every picture that is not excluded, using the reviewed orientation."""
     engine = engine or FaceEngine()
-    items = [i for i in proj.items() if i["status"] != "excluded"]
+    items = [i for i in proj.items() if i["status"] not in ("excluded", "delete")]
     n = 0
     for k, it in enumerate(items, 1):
         sig = json.dumps([it["recipe"]["rot"], it["recipe"]["flip"], it["recipe"]["crop"]])

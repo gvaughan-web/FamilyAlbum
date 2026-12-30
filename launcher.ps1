@@ -2,7 +2,7 @@
 # Starts the Family Album container in Docker and opens the app in your browser.
 # After the first start you can also start and stop "family-album" from Docker Desktop.
 # (Plain ASCII on purpose: Windows PowerShell 5.1 misreads other characters.)
-param([switch]$Change)
+param([switch]$Change, [switch]$Purge)
 
 $Image     = 'ghcr.io/gvaughan-web/familyalbum:latest'
 $Models    = 'familyalbum_models'
@@ -129,6 +129,56 @@ function Wait-App {
     return $false
 }
 
+# Moves the scans you flagged for deletion in the app out of the scans folder, into
+# "deleted-scans" inside the results folder (same sub-folders). Nothing is destroyed:
+# delete that folder yourself when you are sure.
+function Purge-Flagged {
+    Say 'FAMILY ALBUM - remove flagged scans' 'Cyan'
+    if (-not (Load-Settings)) { Say 'Family Album has not been set up on this PC yet. Start it once first.' 'Yellow'; Pause-End; return }
+    $url = "http://localhost:$Port"
+    try { $todo = Invoke-RestMethod -Uri "$url/api/trash" -TimeoutSec 20 }
+    catch { Say 'Family Album is not running. Start it first (double-click Family Album), then run this again.' 'Yellow'; Pause-End; return }
+    $scans = @($todo.scans)
+    $parts = @($todo.parts)
+    if ($scans.Count -eq 0 -and $parts.Count -eq 0) { Say 'Nothing is flagged for deletion.' 'Green'; Pause-End; return }
+    $hold = Join-Path $script:Cfg.project 'deleted-scans'
+    Say ''
+    Say "$($scans.Count) scans are flagged for deletion. They will be MOVED" 'Yellow'
+    Say "  from  $($script:Cfg.scans)"
+    Say "  to    $hold"
+    Say 'and their copies in the library will be removed. The first few:'
+    $scans | Select-Object -First 8 | ForEach-Object { Say "    $_" }
+    if ($parts.Count -gt 0) { Say "$($parts.Count) flagged pictures were cut from album pages: only their library copies go, the page scans stay." }
+    Say ''
+    $answer = Read-Host 'Type YES to go ahead, anything else to cancel'
+    if ($answer -cne 'YES') { Say 'Cancelled. Nothing was changed.' 'Green'; Pause-End; return }
+    try { Invoke-RestMethod -Uri "$url/api/trash/library" -Method Post -ContentType 'application/json' -Body '{}' -TimeoutSec 120 | Out-Null } catch { }
+    $moved = New-Object System.Collections.Generic.List[string]
+    $failed = 0
+    foreach ($rel in $scans) {
+        $src = Join-Path $script:Cfg.scans ($rel -replace '/', '\')
+        $dst = Join-Path $hold ($rel -replace '/', '\')
+        if (-not (Is-Inside $src $script:Cfg.scans)) { $failed++; continue }
+        try {
+            if (Test-Path -LiteralPath $src) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+                Move-Item -LiteralPath $src -Destination $dst -Force
+            }
+            $moved.Add($rel)
+        } catch { Say "  could not move $rel : $($_.Exception.Message)" 'Yellow'; $failed++ }
+    }
+    if ($moved.Count -gt 0) {
+        $body = @{ files = @($moved) } | ConvertTo-Json -Compress
+        try { Invoke-RestMethod -Uri "$url/api/trash/removed" -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body)) -TimeoutSec 300 | Out-Null }
+        catch { Say 'The scans were moved, but the app could not be told. Press Analyse in the app to catch up.' 'Yellow' }
+    }
+    Say ''
+    Say "$($moved.Count) scans moved to $hold" 'Green'
+    if ($failed -gt 0) { Say "$failed could not be moved (see above)." 'Yellow' }
+    Say 'Look through that folder, then delete it yourself when you are sure.'
+    Pause-End
+}
+
 function Main {
     Say 'FAMILY ALBUM' 'Cyan'
     if (-not (Ensure-Docker)) { Pause-End; return }
@@ -167,4 +217,4 @@ function Main {
     Start-Sleep -Seconds 8
 }
 
-if ($MyInvocation.InvocationName -ne '.') { Main }
+if ($MyInvocation.InvocationName -ne '.') { if ($Purge) { Purge-Flagged } else { Main } }

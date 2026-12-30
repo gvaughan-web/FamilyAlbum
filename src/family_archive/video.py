@@ -101,7 +101,7 @@ def _picture(proj: Project, item: dict) -> np.ndarray:
     return img if item["status"] == "original" else apply_recipe(img, item["recipe"])
 
 
-def _timeline(proj, w, h, fps, seconds, title, font, limit, years):
+def _timeline(proj, w, h, fps, seconds, title, font, limit, years, cards=True):
     items = chronological(proj)
     if years:
         items = [i for i in items if final_year(i)[0] and years[0] <= final_year(i)[0] <= years[1]]
@@ -116,7 +116,9 @@ def _timeline(proj, w, h, fps, seconds, title, font, limit, years):
     decade = None
     for it in items:
         y, src = final_year(it)
-        if y and y // 10 != decade:
+        if not cards:
+            pass
+        elif y and y // 10 != decade:
             decade = y // 10
             plan.append(("card", [(f"{decade * 10}s", h // 6)], int(2.2 * fps)))
         elif not y and decade != "undated":
@@ -191,7 +193,7 @@ def _person(proj, w, h, fps, seconds, name, font):
 
 
 def build_video(proj: Project, out: str | Path, person: str | None = None, seconds: float | None = None,
-                fade: float | None = None, size: tuple[int, int] = (1920, 1080), fps: int = 30,
+                fade: float | None = None, size: tuple[int, int] = (1920, 1080), fps: int = 24,
                 title: str = "Our Family", music: str | None = None, font: str | None = None,
                 limit: int | None = None, years: tuple[int, int] | None = None, progress=print) -> Path:
     if not shutil.which("ffmpeg"):
@@ -209,12 +211,15 @@ def build_video(proj: Project, out: str | Path, person: str | None = None, secon
     nf = min(nf, min(p[2] for p in plan) // 2 - 1)
     total = sum(p[2] for p in plan) - nf * (len(plan) - 1)
     part = out.with_name(out.stem + ".part.mp4")   # written here first, so a stopped run keeps the old video
-    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
+    # Encoding is where the time goes (about four fifths of it), so: frames handed over as they are
+    # (no colour conversion), 24 a second, and x264's "veryfast" setting, several times quicker than
+    # "medium" for a slideshow at a small cost in file size.
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
            "-s", f"{w}x{h}", "-r", str(fps), "-i", "-"]
     if music:
         cmd += ["-stream_loop", "-1", "-i", str(Path(music).expanduser()), "-map", "0:v", "-map", "1:a",
                 "-c:a", "aac", "-b:a", "192k", "-af", f"afade=t=out:st={max(0, total / fps - 3):.2f}:d=3", "-shortest"]
-    cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+    cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
             "-movflags", "+faststart", str(part)]
     ff = subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
@@ -236,7 +241,7 @@ def build_video(proj: Project, out: str | Path, person: str | None = None, secon
 
 def _render(ff, plan, build, nf, w, h, progress):
     def emit(frame):
-        ff.stdin.write(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB).tobytes())
+        ff.stdin.write(np.ascontiguousarray(frame).data)
 
     cur = build(0)
     for k in range(len(plan)):
