@@ -82,6 +82,31 @@
   #pside .pp:hover { background:#2a2e33; } #pside .pp img { width:76px; height:60px; object-fit:contain; background:#0e0f11; border-radius:4px; flex:none; }
   #pbar { background:var(--panel); border-top:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
   @media (max-width:800px) { #pside { display:none; } }
+  .card.picked { outline:3px solid var(--accent); outline-offset:-1px; }
+  .card.picked img { opacity:.8; }
+  #selbar { position:sticky; top:53px; z-index:4; display:none; background:#232a33; border-bottom:1px solid var(--line); padding:8px 16px; gap:8px; align-items:center; flex-wrap:wrap; }
+  #selbar.open { display:flex; }
+  #quick { position:fixed; inset:0; background:var(--bg); z-index:9; display:none; flex-direction:column; }
+  #quick.open { display:flex; }
+  #qgrid { flex:1; min-height:0; display:grid; grid-template-columns:repeat(4,1fr); grid-template-rows:repeat(4,1fr); gap:8px; padding:8px; }
+  .qt { position:relative; min-height:0; min-width:0; background:#0e0f11; border-radius:8px; overflow:hidden; cursor:pointer; border:3px solid #3a3f46; display:flex; align-items:center; justify-content:center; }
+  .qt img { max-width:100%; max-height:100%; object-fit:contain; display:block; }
+  .qt.sel { border-color:var(--ok); } .qt:not(.sel) img { opacity:.35; }
+  .qt .mark { position:absolute; left:6px; top:6px; width:26px; height:26px; border-radius:50%; background:#0b0c0e; color:#667; font:700 16px/26px system-ui; text-align:center; }
+  .qt.sel .mark { background:var(--ok); color:#0e1a12; }
+  .qt .zoom { position:absolute; right:6px; top:6px; background:#0b0c0ecc; border:0; padding:2px 9px; font-size:13px; }
+  .qt .why { position:absolute; left:6px; bottom:6px; right:6px; font-size:12px; color:var(--warn); background:#000b; padding:2px 7px; border-radius:4px; }
+  .qt.done { cursor:default; border-color:#3a3f46; } .qt.done img { opacity:.3; }
+  #qbar { background:var(--panel); border-top:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  #dupesView { display:none; padding:16px; max-width:1300px; margin:auto; }
+  .dgroup { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:12px; }
+  .dgroup .tiles { display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; }
+  .dt { width:210px; border:3px solid var(--ok); border-radius:8px; overflow:hidden; background:#0e0f11; cursor:pointer; }
+  .dt.out { border-color:var(--bad); } .dt.out img { opacity:.35; }
+  .dt img { width:100%; height:160px; object-fit:contain; display:block; }
+  .dt div { font-size:12px; padding:4px 7px; background:var(--panel); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #mergeBar { position:sticky; top:53px; z-index:4; display:none; gap:10px; align-items:center; background:#232a33; border:1px solid var(--line); border-radius:8px; padding:8px 12px; margin-bottom:10px; }
+  .cluster.picked { border-color:var(--accent); }
   #controls { background:var(--panel); border-top:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; }
   #controls label { display:flex; gap:7px; align-items:center; font-size:13px; }
   input[type=range] { padding:0; width:130px; } input[type=number] { width:86px; }
@@ -119,6 +144,7 @@
   <button id="tabHome" class="on">Home</button>
   <button id="tabPhotos">Photos</button>
   <button id="tabPages">Album pages</button>
+  <button id="tabDupes">Duplicates</button>
   <button id="tabPeople">People</button>
   <select id="filter" aria-label="Filter">
     <option value="pending">To review</option>
@@ -132,8 +158,20 @@
   <span id="counts" class="dim"></span>
   <span class="spacer"></span>
   <button id="jobPill" style="display:none" title="Show what is running"></button>
+  <button id="quickBtn" class="ok" title="Sixteen pictures at a time: untick the ones that need work, approve the rest">Quick approve</button>
+  <button id="selBtn" title="Pick many pictures, then approve them, send them back to review or run the automatic work on them again">Select</button>
   <button id="bulk" title="Approve every picture still to review that has no warning">Approve all without warnings</button>
 </header>
+<div id="selbar">
+  <strong id="selCount"></strong>
+  <button id="selPage">Select this page</button><button id="selAll">Select all shown</button><button id="selNone">Clear</button>
+  <span class="spacer"></span>
+  <button id="selApprove" class="ok">Approve</button>
+  <button id="selPending" title="Put them back under To review, keeping their current settings">Back to review</button>
+  <button id="selRerun" title="Check each scan for separate pictures again (page split), then propose rotation, crop and enhancement afresh. They go back under To review.">Re-run page split + crop and fix</button>
+  <button id="selExclude">Leave out</button>
+  <button id="selDone">Done</button>
+</div>
 
 <section id="home">
   <div class="panel" id="activity">
@@ -166,6 +204,12 @@
     <p id="sRe" class="stat"></p>
     <label><input type="checkbox" id="optRestart"> Do this every time Family Album starts</label>
     </div><div class="act"><button class="ok job" id="runRecheck">Re-check now</button></div></div>
+
+  <div class="step"><span class="num">⧉</span><div class="body">
+    <h3>Find duplicates</h3>
+    <p class="dim">Looks for pictures that show the same photograph: a print scanned twice, a slide and its print, copies of a file. You choose which to keep; the others are only marked as left out.</p>
+    <p id="sDup" class="stat"></p>
+    </div><div class="act"><button class="ok job" id="runDupes">Find duplicates</button><button id="goDupes">Open duplicates</button></div></div>
 
   <div class="step"><span class="num">3</span><div class="body">
     <h3>Find and name people</h3>
@@ -212,7 +256,7 @@
 <nav class="pager" id="pagerBottom"></nav>
 
 <section id="pagesView">
-  <div class="row"><button id="pfAll" class="on"></button><button id="pfLook"></button>
+  <div class="row"><button id="pfAll" class="on"></button><button id="pfOpen"></button><button id="pfLook"></button>
     <span class="dim">Each album page with the pictures cut from it. Solid boxes are pictures; a dashed amber area is something photo-sized that is in no box. Click a page to adjust.</span></div>
   <div id="pagegrid"></div>
 </section>
@@ -231,18 +275,40 @@
     <button id="pundo">Undo my changes</button>
     <button id="psave" class="ok">Save split</button>
     <button id="pok" title="Nothing is missing on this page">Looks right</button>
+    <button id="papprove" class="ok" title="The split is right and the pictures look good: approve every picture still waiting on this page, mark the page checked and go to the next">Approve page</button>
     <button id="pclose" title="Back to the pages (Esc)">Close</button>
+  </div>
+</section>
+
+<section id="dupesView">
+  <div class="row"><button class="ok job" id="dupFind">Find duplicates</button><span id="dupMsg" class="dim"></span></div>
+  <p class="dim">Each row is one photograph found more than once, best copy first. Green pictures are kept, red ones are left out; click a picture to switch it. Nothing is deleted.</p>
+  <div id="dupList"></div>
+  <p><button id="dupMore" style="display:none">Show more</button></p>
+</section>
+
+<section id="quick">
+  <div id="qgrid"></div>
+  <div id="qbar">
+    <button id="qprev" title="Previous sixteen (←)">←</button><button id="qnext" title="Skip these without approving (→)">→</button>
+    <span id="qtitle" class="dim"></span>
+    <span class="spacer"></span>
+    <button id="qall">Select all</button><button id="qnone">Select none</button>
+    <button id="qapprove" class="ok" title="Approve the ticked pictures and show the next sixteen (Enter)">Approve selected</button>
+    <button id="qclose" title="Back to the grid (Esc)">Close</button>
   </div>
 </section>
 
 <section id="people">
   <h2>People</h2>
-  <p class="dim">Faces that look alike are grouped. Type a name for each group you care about; give the same name to several
-  groups to join them (a child and the same person as an adult often land in separate groups). Click a face to take it out
+  <p class="dim">Faces that look alike are grouped. Type a name for each group you care about; a child and the same
+  person as an adult often land in separate groups: tick those groups and press “Merge into one person”, or give them the
+  same name. Each person then appears once, youngest pictures first. Click a face to take it out
   of a group. Add birth years so pictures can be dated from how old people look, then press “Update date estimates”.</p>
   <div id="persons"></div>
   <p><button id="redate">Update date estimates</button> <span id="redateMsg" class="dim"></span></p>
   <p><label><input type="checkbox" id="singles"> Also show faces seen only once</label> <span id="clusterMsg" class="dim"></span></p>
+  <div id="mergeBar"><strong id="mergeCount"></strong><button id="mergeGo" class="ok">Merge into one person</button><button id="mergeClear">Clear</button><span id="mergeMsg" class="dim"></span></div>
   <div id="clusters"></div>
   <p><button id="moreClusters">Show more groups</button></p>
 </section>
@@ -301,6 +367,7 @@ const FLAG_TEXT = { orientation_uncertain:'Not sure which way up', big_crop:'Lar
                     album_page:'Album page: its pictures are separate items' };
 const api = (url, body) => fetch(url, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {}).then(r => r.json());
 
+let selecting = false, picked = new Set(), lastPick = -1;
 async function load() {
   items = await api('/api/items');
   const folders = [...new Set(items.map(i => i.folder))].sort(), sel = $('folder'), keep = sel.value;
@@ -321,7 +388,14 @@ function card(it, i) {
   d.innerHTML = `<img loading="lazy" decoding="async" src="/img/${it.id}/after?s=360&v=${it.rev}" alt=""><div class="meta">
     <span class="dot ${it.status} ${it.attention ? 'attention' : ''}"></span><span class="name"></span><span>${it.year || ''}</span></div>`;
   d.querySelector('.name').textContent = it.caption || it.relpath.split('/').pop(); d.title = it.relpath + (it.caption ? '\n' + it.caption : '');
-  d.onclick = () => open(i);
+  if (picked.has(it.id)) d.classList.add('picked');
+  d.onclick = e => {
+    if (!selecting) return open(i);
+    const lo = e.shiftKey && lastPick >= 0 ? Math.min(lastPick, i) : i, hi = e.shiftKey && lastPick >= 0 ? Math.max(lastPick, i) : i;
+    const on = e.shiftKey && lastPick >= 0 ? true : !picked.has(it.id);
+    for (let k = lo; k <= hi; k++) on ? picked.add(shown[k].id) : picked.delete(shown[k].id);
+    lastPick = i; render();
+  };
   return d;
 }
 function pager(el, pages) {
@@ -346,7 +420,84 @@ function render() {
   grid.innerHTML = shown.length ? '' : '<p class="dim">Nothing here.</p>';
   grid.appendChild(frag);
   pager($('pagerTop'), pages); pager($('pagerBottom'), pages);
+  $('selCount').textContent = `${picked.size} selected`;
+  ['selApprove', 'selPending', 'selRerun', 'selExclude'].forEach(id => $(id).disabled = !picked.size);
 }
+// ---- mass select on the photos page
+function setSelecting(on) {
+  selecting = on; if (!on) picked.clear(); lastPick = -1;
+  $('selbar').classList.toggle('open', on); $('selBtn').classList.toggle('on', on); render();
+}
+$('selBtn').onclick = () => setSelecting(!selecting); $('selDone').onclick = () => setSelecting(false);
+$('selPage').onclick = () => { shown.slice(page * PAGE, (page + 1) * PAGE).forEach(i => picked.add(i.id)); render(); };
+$('selAll').onclick = () => { shown.forEach(i => picked.add(i.id)); render(); };
+$('selNone').onclick = () => { picked.clear(); render(); };
+async function setMany(ids, status) {
+  const r = await api('/api/items/status', {ids, status});
+  const by = new Map((r.items || []).map(i => [i.id, i]));
+  items.forEach(i => { if (by.has(i.id)) Object.assign(i, by.get(i.id)); });
+  return (r.items || []).length;
+}
+const selStatus = async (status, word) => {
+  const ids = [...picked]; if (!ids.length) return;
+  if (ids.length > 30 && !confirm(`${word} ${ids.length} pictures?`)) return;
+  await setMany(ids, status); picked.clear(); render();
+};
+$('selApprove').onclick = () => selStatus('approved', 'Approve'); $('selPending').onclick = () => selStatus('pending', 'Send back to review');
+$('selExclude').onclick = () => selStatus('excluded', 'Leave out');
+$('selRerun').onclick = async () => {
+  const ids = [...picked]; if (!ids.length) return;
+  if (!confirm(`Run the automatic work again on ${ids.length} ${ids.length === 1 ? 'picture' : 'pictures'}?\n\nEach scan is checked for separate pictures again, then rotation, crop and enhancement are proposed afresh. Your own adjustments to these pictures are replaced and they go back under To review. An album page is split afresh, so the pictures on it also go back to review.`)) return;
+  setSelecting(false); await tab('home'); run('reprocess', {ids, faces: $('optFaces').checked});
+};
+
+// ---- quick approval: sixteen at a time
+let qlist = [], qpos = 0, qsel = new Set();
+const QN = 16;
+function openQuick() {
+  if (selecting) setSelecting(false);
+  $('filter').value = 'pending'; page = 0; render();
+  qlist = shown.filter(i => i.kind !== 'page'); qpos = 0;
+  $('quick').classList.add('open'); quickSet();
+}
+function quickSet() {            // a new sixteen: everything ticked except pictures carrying a warning
+  qsel = new Set(qlist.slice(qpos, qpos + QN).filter(i => i.status === 'pending' && !i.attention).map(i => i.id));
+  drawQuick();
+  qlist.slice(qpos + QN, qpos + 2 * QN).forEach(i => { new Image().src = `/img/${i.id}/after?s=700&v=${i.rev}`; });
+}
+function drawQuick() {
+  const g = $('qgrid'); g.innerHTML = '';
+  const set = qlist.slice(qpos, qpos + QN);
+  set.forEach(it => {
+    const done = it.status !== 'pending';
+    const d = document.createElement('div'); d.className = 'qt' + (done ? ' done' : qsel.has(it.id) ? ' sel' : '');
+    d.innerHTML = `<img src="/img/${it.id}/after?s=700&v=${it.rev}" alt=""><span class="mark">✓</span><button class="zoom" title="Open this picture to adjust it">Open</button>`;
+    const why = done ? STATUS_TEXT[it.status] : it.flags.filter(f => !['no_faces', 'rotated', 'album_page'].includes(f)).map(f => FLAG_TEXT[f] || f).join(' · ');
+    if (why) { const w = document.createElement('span'); w.className = 'why'; w.textContent = why; d.appendChild(w); }
+    d.title = it.relpath + (it.caption ? '\n' + it.caption : '');
+    d.onclick = () => { if (it.status !== 'pending') return; qsel.has(it.id) ? qsel.delete(it.id) : qsel.add(it.id); drawQuick(); };
+    d.querySelector('.zoom').onclick = e => { e.stopPropagation(); const i = shown.indexOf(it); if (i >= 0) open(i); };
+    g.appendChild(d);
+  });
+  if (!set.length) g.innerHTML = '<p class="dim" style="grid-column:1/-1;align-self:center;text-align:center">Nothing left to approve here. Pictures you unticked are still under To review.</p>';
+  const left = qlist.filter(i => i.status === 'pending').length;
+  $('qtitle').textContent = set.length ? `Pictures ${qpos + 1}–${qpos + set.length} of ${qlist.length} · ${qsel.size} ticked · ${left} still to review` : `${left} still to review`;
+  $('qapprove').textContent = `Approve ${qsel.size} selected`; $('qapprove').disabled = !set.length;
+  $('qprev').disabled = qpos === 0; $('qnext').disabled = qpos + QN >= qlist.length;
+}
+$('quickBtn').onclick = openQuick;
+$('qall').onclick = () => { qlist.slice(qpos, qpos + QN).forEach(i => { if (i.status === 'pending') qsel.add(i.id); }); drawQuick(); };
+$('qnone').onclick = () => { qsel.clear(); drawQuick(); };
+$('qprev').onclick = () => { qpos = Math.max(0, qpos - QN); quickSet(); };
+$('qnext').onclick = () => { if (qpos + QN < qlist.length) { qpos += QN; quickSet(); } };
+$('qapprove').onclick = () => {
+  const ids = [...qsel];
+  qlist.forEach(i => { if (qsel.has(i.id)) i.status = 'approved'; });          // shown at once, saved in order behind
+  if (ids.length) queue = queue.then(() => setMany(ids, 'approved')).catch(() => { $('qtitle').textContent = 'Could not save: is Family Album still running?'; });
+  qpos += QN; if (qpos >= qlist.length) { qsel.clear(); drawQuick(); } else quickSet();
+};
+function closeQuick() { $('quick').classList.remove('open'); queue.then(() => { if (view === 'photos') render(); }); }
+$('qclose').onclick = closeQuick;
 function open(i) {
   if (i < 0 || i >= shown.length) return;
   cur = i; setCropping(false); $('detail').classList.add('open'); show();
@@ -394,6 +545,7 @@ function closeDetail() {
   $('detail').classList.remove('open'); cur = -1; render();
   const i = at ? shown.indexOf(at) : -1;   // stay on the page of the picture you were looking at
   if (i >= 0 && Math.floor(i / PAGE) !== page) { page = Math.floor(i / PAGE); render(); }
+  if ($('quick').classList.contains('open')) queue.then(() => { qlist.forEach(q => { if (q.status !== 'pending') qsel.delete(q.id); }); drawQuick(); });
 }
 
 function setCropping(on) {
@@ -529,6 +681,11 @@ document.addEventListener('keydown', e => {
     if (e.key === 'Escape') $('pclose').click(); else if (e.key === 'ArrowRight') $('pnext').click(); else if (e.key === 'ArrowLeft') $('pprev').click();
     return;
   }
+  if ($('quick').classList.contains('open') && !$('detail').classList.contains('open')) {
+    if (e.key === 'Escape') closeQuick(); else if (e.key === 'Enter' || e.key === 'a') { e.preventDefault(); $('qapprove').click(); }
+    else if (e.key === 'ArrowRight') $('qnext').click(); else if (e.key === 'ArrowLeft') $('qprev').click();
+    return;
+  }
   if (!$('detail').classList.contains('open') || ['INPUT','SELECT'].includes(e.target.tagName) && e.target.type !== 'range') return;
   const k = e.key;
   if (k === 'Escape') closeDetail(); else if (k === 'ArrowRight') $('next').click(); else if (k === 'ArrowLeft') $('prev').click();
@@ -544,24 +701,61 @@ function tab(name) {
   $('grid').style.display = name === 'photos' ? 'grid' : 'none';
   $('people').style.display = name === 'people' ? 'block' : 'none';
   $('pagesView').style.display = name === 'pages' ? 'block' : 'none'; $('tabPages').classList.toggle('on', name === 'pages');
-  ['pagerTop', 'pagerBottom', 'folder', 'filter', 'bulk', 'counts'].forEach(id => $(id).style.display = name === 'photos' ? '' : 'none');
+  ['pagerTop', 'pagerBottom', 'folder', 'filter', 'bulk', 'counts', 'quickBtn', 'selBtn'].forEach(id => $(id).style.display = name === 'photos' ? '' : 'none');
+  if (name !== 'photos' && selecting) setSelecting(false);
+  $('dupesView').style.display = name === 'dupes' ? 'block' : 'none'; $('tabDupes').classList.toggle('on', name === 'dupes');
   $('tabHome').classList.toggle('on', name === 'home'); $('tabPhotos').classList.toggle('on', name === 'photos');
   $('tabPeople').classList.toggle('on', name === 'people');
-  return name === 'home' ? refresh() : name === 'photos' ? load() : name === 'pages' ? loadPages() : loadPeople();
+  return name === 'home' ? refresh() : name === 'photos' ? load() : name === 'pages' ? loadPages() : name === 'dupes' ? loadDupes() : loadPeople();
 }
+$('tabDupes').onclick = () => tab('dupes'); $('goDupes').onclick = () => tab('dupes');
+
+// ---- duplicates
+let dupLimit = 40;
+async function loadDupes() {
+  const data = await api('/api/duplicates'), list = $('dupList'); list.innerHTML = '';
+  $('dupMsg').textContent = !data.searched ? 'Not searched yet. Press Find duplicates; it takes a few minutes the first time.'
+    : data.groups.length ? `${plural(data.groups.length, 'photograph')} found more than once.` : 'No duplicates waiting. Search again after adding or approving pictures.';
+  $('dupFind').textContent = data.searched ? 'Search again' : 'Find duplicates';
+  $('dupMore').style.display = data.groups.length > dupLimit ? '' : 'none';
+  data.groups.slice(0, dupLimit).forEach(g => {
+    const d = document.createElement('div'); d.className = 'dgroup';
+    d.innerHTML = '<div class="row"><span class="dim"></span><span class="spacer"></span><button class="ok">Keep only the first</button><button>Not duplicates</button></div><div class="tiles"></div>';
+    d.querySelector('.dim').textContent = `${g.length} copies`;
+    const tiles = d.querySelector('.tiles');
+    const draw = () => { tiles.innerHTML = ''; g.forEach(it => {
+      const t = document.createElement('div'); t.className = 'dt' + (it.status === 'excluded' ? ' out' : '');
+      t.innerHTML = `<img loading="lazy" src="/img/${it.id}/after?s=360&v=${it.rev}" alt=""><div></div><div class="dim"></div>`;
+      t.children[1].textContent = it.caption || it.relpath.split('/').pop(); t.children[2].textContent = `${it.status === 'excluded' ? 'left out' : STATUS_TEXT[it.status]} · ${it.w || '?'}×${it.h || '?'} · ${it.folder}`;
+      t.title = it.relpath;
+      t.onclick = async () => { const to = it.status === 'excluded' ? (it.was || 'pending') : 'excluded'; if (to === 'excluded') it.was = it.status; it.status = to; draw(); await api('/api/items/status', {ids: [it.id], status: to}); };
+      tiles.appendChild(t); }); };
+    draw();
+    const [keepBtn, notBtn] = d.querySelectorAll('button');
+    keepBtn.onclick = async () => { const out = g.slice(1).filter(i => i.status !== 'excluded'); out.forEach(i => { i.was = i.status; i.status = 'excluded'; }); draw();
+      if (out.length) await api('/api/items/status', {ids: out.map(i => i.id), status: 'excluded'}); d.style.opacity = .45; };
+    notBtn.onclick = async () => { await api('/api/duplicates/ignore', {ids: g.map(i => i.id)}); d.remove(); };
+    list.appendChild(d);
+  });
+}
+$('dupMore').onclick = () => { dupLimit += 40; loadDupes(); };
+$('dupFind').onclick = async () => { await tab('home'); run('duplicates'); };
 $('tabPages').onclick = () => tab('pages'); $('goPages').onclick = () => tab('pages');
 
 // ---- album pages: how each page was cut into pictures
 let pages = [], pshown = [], pcur = -1, pboxes = [], pdirty = false, pdrag = null, pfilter = 'all';
 const place = (el, b) => { el.style.left = b[0] * 100 + '%'; el.style.top = b[1] * 100 + '%'; el.style.width = (b[2] - b[0]) * 100 + '%'; el.style.height = (b[3] - b[1]) * 100 + '%'; };
 const needsLook = p => p.missed.length > 0 && !p.checked;
+const waiting = p => p.parts.filter(x => x.status === 'pending').length;
+const unfinished = p => !p.checked || waiting(p) > 0;
 const STATUS_TEXT = { pending:'to review', approved:'approved', original:'kept as scanned', excluded:'left out' };
 async function loadPages() { pages = await api('/api/pages'); renderPages(); }
 function renderPages() {
-  pshown = pages.filter(p => pfilter === 'all' || needsLook(p));
+  pshown = pages.filter(p => pfilter === 'all' || (pfilter === 'open' ? unfinished(p) : needsLook(p)));
+  $('pfOpen').textContent = `Not finished (${pages.filter(unfinished).length})`; $('pfOpen').classList.toggle('on', pfilter === 'open');
   $('pfAll').textContent = `All pages (${pages.length})`; $('pfLook').textContent = `Possible missed pictures (${pages.filter(needsLook).length})`;
   $('pfAll').classList.toggle('on', pfilter === 'all'); $('pfLook').classList.toggle('on', pfilter === 'look');
-  const grid = $('pagegrid'); grid.innerHTML = pshown.length ? '' : `<p class="dim">${pages.length ? 'No pages with possible missed pictures.' : 'No album pages yet. Scans of whole album pages appear here after Analyse.'}</p>`;
+  const grid = $('pagegrid'); grid.innerHTML = pshown.length ? '' : `<p class="dim">${pages.length ? (pfilter === 'open' ? 'Every album page is checked and all its pictures are decided.' : 'No pages with possible missed pictures.') : 'No album pages yet. Scans of whole album pages appear here after Analyse.'}</p>`;
   pshown.forEach((p, i) => {
     const d = document.createElement('div'); d.className = 'pcard' + (needsLook(p) ? ' look' : '');
     d.innerHTML = `<div class="pwrap"><span><img loading="lazy" src="/img/${p.id}/before?s=700&v=${p.rev}" alt=""></span></div><div class="meta"><div class="name"></div><div class="tags"></div></div>`;
@@ -572,11 +766,13 @@ function renderPages() {
     const n = s => p.parts.filter(x => x.status === s).length, out = n('excluded');
     d.querySelector('.tags').innerHTML = `<span class="tag">${plural(p.parts.length, 'picture')} · ${n('approved') + n('original')} approved</span>`
       + (out ? `<span class="tag warn">${out} left out</span>` : '')
-      + (needsLook(p) ? '<span class="tag warn">Possible missed picture</span>' : p.checked ? '<span class="tag good">Checked</span>' : '');
+      + (waiting(p) ? `<span class="tag warn">${waiting(p)} to review</span>` : '')
+      + (needsLook(p) ? '<span class="tag warn">Possible missed picture</span>' : p.checked ? (waiting(p) ? '<span class="tag good">Checked</span>' : '<span class="tag good">Finished</span>') : '<span class="tag">Not checked</span>');
     d.onclick = () => openPage(i);
     grid.appendChild(d);
   });
 }
+$('pfOpen').onclick = () => { pfilter = 'open'; renderPages(); };
 $('pfAll').onclick = () => { pfilter = 'all'; renderPages(); }; $('pfLook').onclick = () => { pfilter = 'look'; renderPages(); };
 function openPage(i) {
   if (i < 0 || i >= pshown.length) return;
@@ -608,6 +804,8 @@ function drawPage() {
   $('ptitle').textContent = `${pcur + 1} / ${pshown.length} · ${p.relpath}`;
   $('psave').textContent = pboxes.length ? `Save split (${pboxes.length})` : 'Save as one picture'; $('psave').disabled = !pdirty; $('pundo').disabled = !pdirty;
   $('pok').style.display = pdirty ? 'none' : ''; $('pok').textContent = p.checked ? 'Checked ✓' : 'Looks right';
+  const wait = pboxes.filter(o => o.status === 'pending').length;
+  $('papprove').style.display = pdirty ? 'none' : ''; $('papprove').textContent = wait ? `Approve page (${wait})` : 'Approve page'; $('papprove').disabled = !wait && p.checked;
   if (!$('pmsg').dataset.hold) $('pmsg').textContent = pdirty ? 'Boxes you did not move keep their review. New or changed boxes (blue) get a fresh proposal when you save.'
     : open.length ? `${plural(open.length, 'area')} on this page ${open.length === 1 ? 'is' : 'are'} in no box (amber). Click one to add it, or drag a new box.` : 'Drag a box to move it, a corner to resize it, or drag on the page to add one.';
 }
@@ -655,6 +853,11 @@ $('psave').onclick = () => { if (pboxes.length || confirm('No boxes: treat this 
 $('pauto').onclick = () => { if (confirm('Find the pictures on this page automatically again? Your boxes and any review of its pictures are replaced.')) savePage({auto: true}); };
 $('pundo').onclick = () => { pdirty = false; openPage(pcur); };
 $('pok').onclick = async () => { const p = pshown[pcur]; p.checked = !p.checked; await api(`/api/page/${p.id}/checked`, {checked: p.checked}); if (p.checked && pcur < pshown.length - 1) openPage(pcur + 1); else drawPage(); };
+$('papprove').onclick = async () => {
+  const p = pshown[pcur]; await api(`/api/page/${p.id}/approve`, {});
+  p.checked = true; p.parts.forEach(x => { if (x.status === 'pending') x.status = 'approved'; });
+  if (pcur < pshown.length - 1) openPage(pcur + 1); else openPage(pcur);
+};
 $('pprev').onclick = () => openPage(pcur - 1); $('pnext').onclick = () => openPage(pcur + 1);
 function closePage() { if (pdirty && !confirm('Close without saving your changes to this page?')) return; pdirty = false; $('pageedit').classList.remove('open'); pcur = -1; renderPages(); }
 $('pclose').onclick = closePage;
@@ -696,7 +899,8 @@ async function refresh() {
   const fresh = Math.max(0, st.scans_found - st.analysed);
   $('s1').textContent = `${plural(st.scans_found, 'scan')} in your folder · ${st.analysed} analysed` + (fresh ? ` · ${fresh} new` : '') + (st.recheck ? ` · ${st.recheck} unreviewed pictures will get improved crop suggestions` : '') + (!fresh && !st.recheck && st.scans_found ? ' · all up to date' : '');
   $('s2').textContent = st.analysed ? `${st.pending} to review (${st.attention} with warnings) · ${st.approved} approved · ${st.original} kept as scanned · ${st.excluded} left out` : 'Nothing analysed yet.';
-  $('s2p').textContent = st.pages ? `${plural(st.pages, 'album page')} split into pictures` + (st.pages_look ? ` · ${st.pages_look} may have a missed picture` : '') : '';
+  $('s2p').textContent = st.pages ? `${plural(st.pages, 'album page')} split into pictures` + (st.pages_open ? ` · ${st.pages_open} not finished (not checked, or pictures still to review)` : ' · all finished') + (st.pages_look ? ` · ${st.pages_look} may have a missed picture` : '') : '';
+  $('sDup').textContent = !st.dupes_searched ? 'Not searched yet.' : st.dupes ? `${plural(st.dupes, 'photograph')} found more than once, waiting for your choice.` : 'No duplicates waiting.';
   $('sRe').textContent = st.redo ? `${plural(st.redo, 'picture')} not approved or adjusted yet would be re-checked.` : 'Nothing to re-check: every picture is approved, adjusted or left out.';
   if (document.activeElement !== $('optRestart')) $('optRestart').checked = !!st.settings.recheck_on_start;
   $('s3').textContent = st.faces ? `${plural(st.faces, 'face')} found · ${st.faces_named} faces named · ${st.people.length} ${st.people.length === 1 ? 'person' : 'people'} named` : 'No faces found yet.';
@@ -713,6 +917,7 @@ async function refresh() {
   const state = st.job ? st.job.state : '';
   if (lastJobState === 'running' && state !== 'running' && view === 'photos') load();
   if (lastJobState === 'running' && state !== 'running' && view === 'pages' && pcur < 0) loadPages();
+  if (lastJobState === 'running' && state !== 'running' && view === 'dupes') loadDupes();
   lastJobState = state;
   clearTimeout(timer);
   timer = setTimeout(refresh, state === 'running' ? 1200 : (view === 'home' ? 8000 : 20000));
@@ -725,6 +930,7 @@ async function run(kind, extra) {
 }
 $('runAnalyze').onclick = () => run('analyze', {faces: $('optFaces').checked, pages: $('optPages').checked});
 $('runFaces').onclick = () => run('faces');
+$('runDupes').onclick = () => run('duplicates');
 $('runRecheck').onclick = () => run('recheck', {faces: $('optFaces').checked, pages: $('optPages').checked});
 $('optRestart').onchange = () => api('/api/settings', {recheck_on_start: $('optRestart').checked});
 $('runExport').onclick = () => run('export', {format: $('optFormat').value});
@@ -738,7 +944,20 @@ $('report').onclick = async () => {
   $('reportMsg').innerHTML = `Saved ${r.cases} cases as <b>${r.file}</b> in the <b>feedback</b> folder of your results folder. <a href="${r.link}" style="color:var(--accent)">Download</a>`;
 };
 
-let clusterLimit = 40;
+let clusterLimit = 40, mergePick = new Map();   // first group id of a card -> all its group ids
+function showMerge() {
+  $('mergeBar').style.display = mergePick.size ? 'flex' : 'none';
+  $('mergeCount').textContent = `${mergePick.size} selected`; $('mergeGo').disabled = mergePick.size < 2;
+  $('mergeMsg').textContent = mergePick.size < 2 ? 'Tick at least two groups that are the same person.' : '';
+}
+$('mergeClear').onclick = () => { mergePick.clear(); loadPeople(); };
+$('mergeGo').onclick = async () => {
+  const clusters = [...mergePick.values()].flat(), post = name => fetch('/api/people/merge', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({clusters, name})}).then(r => r.json());
+  let r = await post('');
+  if (r.names) { const name = prompt(`These groups have different names: ${r.names.join(', ')}.\nType the one name this person should have:`, r.names[0]); if (!name) return; r = await post(name); }
+  if (r.error) { $('mergeMsg').textContent = r.error; return; }
+  mergePick.clear(); loadPeople();
+};
 async function loadPeople() {
   const y = window.scrollY;
   const data = await api('/api/people');
@@ -759,10 +978,12 @@ async function loadPeople() {
   $('moreClusters').style.display = groups.length > clusterLimit ? '' : 'none';
   groups.slice(0, clusterLimit).forEach(c => {
     const d = document.createElement('div'); d.className = 'cluster';
-    d.innerHTML = `<div class="row"><input placeholder="Who is this?" list="names"><button>Save</button>
-      <span class="dim">${c.count} face${c.count > 1 ? 's' : ''}${c.ages ? ` · looks ${c.ages[0]}–${c.ages[1]}` : ''}</span><span class="sug"></span></div><div class="faces"></div>`;
-    const inp = d.querySelector('input'); inp.value = c.name;
-    const save = async () => { await api('/api/cluster/' + c.cluster, {name: inp.value}); loadPeople(); };
+    d.innerHTML = `<div class="row"><label title="Tick the groups that are the same person, then press Merge"><input type="checkbox" class="mg"> same person</label><input class="nm" placeholder="Who is this?" list="names"><button>Save</button>
+      <span class="dim">${c.count} face${c.count > 1 ? 's' : ''}${c.ages ? ` · looks ${c.ages[0]}–${c.ages[1]}` : ''}${c.clusters.length > 1 ? ` · ${c.clusters.length} groups joined` : ''}</span><span class="sug"></span></div><div class="faces"></div>`;
+    const inp = d.querySelector('input.nm'); inp.value = c.name;
+    const mg = d.querySelector('input.mg'); mg.checked = mergePick.has(c.cluster); d.classList.toggle('picked', mg.checked);
+    mg.onchange = () => { mg.checked ? mergePick.set(c.cluster, c.clusters) : mergePick.delete(c.cluster); d.classList.toggle('picked', mg.checked); showMerge(); };
+    const save = async () => { await api('/api/cluster/' + c.cluster, {name: inp.value, clusters: c.clusters}); loadPeople(); };
     d.querySelector('button').onclick = save;
     inp.onkeydown = e => { if (e.key === 'Enter') save(); };
     if (c.suggestion) {
@@ -778,6 +999,7 @@ async function loadPeople() {
   });
   let dl = $('names'); if (!dl) { dl = document.createElement('datalist'); dl.id = 'names'; document.body.appendChild(dl); }
   dl.innerHTML = ''; names.forEach(n => { const o = document.createElement('option'); o.value = n; dl.appendChild(o); });
+  showMerge();
   window.scrollTo(0, y);   // keep your place after naming a group
 }
 $('singles').onchange = loadPeople;
