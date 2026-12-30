@@ -145,13 +145,24 @@ Changing anything on an approved picture puts it back in "to review" until you a
 
 - **Re-check unapproved pictures.** On the Home page, **Re-check now** runs the automatic rotation, crop, enhancement and page splitting again on every picture you have not approved or adjusted. Approved, kept, left-out and hand-adjusted pictures are not touched, nor are pages whose pictures you have started reviewing. Tick **Do this every time Family Album starts** to have it run at each start.
 
+### Reviewing faster
+
+- **Quick approve.** On the Photos page, **Quick approve** shows the pictures still to review sixteen at a time, four across and four down. Everything is ticked except pictures carrying a warning. Click a picture to untick or tick it, then **Approve selected** (or Enter) approves the ticked ones and shows the next sixteen. Unticked pictures stay under To review. **Open** on a picture takes you to the full editor and back.
+- **Select many.** **Select** turns the grid into a pick list: click pictures, Shift-click for a range, or use **Select this page** / **Select all shown**. Then **Approve**, **Back to review**, **Leave out**, or **Re-run page split + crop and fix**. The re-run checks each scan for separate pictures again and proposes rotation, crop and enhancement afresh, whatever state the pictures were in (it works from the Left out and Approved lists too); they come back under To review.
+- **Album pages to the end.** A page is finished when it is checked and none of its pictures is still waiting. **Not finished** on the Album pages screen lists the rest, and **Approve page** in the page editor approves every waiting picture on the page, marks it checked and moves to the next.
+
+### Duplicates
+
+**Find duplicates** (Home or the Duplicates page) compares every picture as it will be exported and groups those that show the same photograph: a print scanned twice, a print on an album page and loose, copies of a file. Each group is shown best copy first (largest scan). Click a picture to switch it between kept and left out, press **Keep only the first**, or **Not duplicates** to dismiss the group for good. Nothing is deleted: the other copies are only marked as left out. It tolerates different crops, small tilts and exposure, but not a mirrored copy or a heavily cropped one.
+
 ### People and dates
 
 `farchive faces` groups faces that look alike. On the People page:
 
-1. Type a name for each group you care about. Give the same name to several groups to join them: a toddler and the same person at forty usually land in different groups.
-2. Click a face to remove it from a group it does not belong in.
-3. Add each person's birth year, then press **Update date estimates**.
+1. Type a name for each group you care about.
+2. Make each person one identity: a toddler and the same person at forty usually land in different groups. Tick **same person** on those groups and press **Merge into one person** (if they carry different names you choose which to keep), or simply give them the same name. The person then appears as one card, youngest faces first, and the merge survives later face searches.
+3. Click a face to remove it from a group it does not belong in.
+4. Add each person's birth year, then press **Update date estimates**.
 
 The year of each picture comes from, in order of trust:
 

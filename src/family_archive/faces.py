@@ -171,9 +171,59 @@ def clusters_view(proj: Project) -> list[dict]:
             if sims[best] >= SUGGEST:
                 suggestion = best
         ages = [f["age"] for f in fs if f["age"] is not None]
-        out.append({"cluster": cid, "name": name, "suggestion": suggestion, "count": len(fs),
-                    "ages": [min(ages), max(ages)] if ages else None,
-                    "faces": [{"id": f["id"], "item": f["item"], "person": f["person"]}
-                              for f in sorted(fs, key=lambda f: -f["conf"])[:24]]})
-    out.sort(key=lambda c: (-c["count"], c["cluster"]))
-    return out
+        out.append({"cluster": cid, "clusters": [cid], "name": name, "suggestion": suggestion, "count": len(fs),
+                    "ages": [min(ages), max(ages)] if ages else None, "_faces": fs})
+    # one card per person: every group carrying the same name is one identity, baby pictures and all
+    merged: dict[str, dict] = {}
+    cards = []
+    for c in sorted(out, key=lambda c: -c["count"]):
+        first = merged.get(c["name"]) if c["name"] else None
+        if first is None:
+            cards.append(c)
+            if c["name"]:
+                merged[c["name"]] = c
+            continue
+        first["clusters"] += c["clusters"]
+        first["count"] += c["count"]
+        first["_faces"] = first["_faces"] + c["_faces"]
+        if c["ages"]:
+            a = first["ages"] or c["ages"]
+            first["ages"] = [min(a[0], c["ages"][0]), max(a[1], c["ages"][1])]
+    for c in cards:
+        fs = c.pop("_faces")
+        if len(c["clusters"]) > 1:                          # show the range of ages, youngest first
+            fs = sorted(fs, key=lambda f: (f["age"] is None, f["age"] or 0, -f["conf"]))
+            step = max(1, len(fs) // 24)
+            fs = fs[::step][:24]
+        else:
+            fs = sorted(fs, key=lambda f: -f["conf"])[:24]
+        c["faces"] = [{"id": f["id"], "item": f["item"], "person": f["person"]} for f in fs]
+    cards.sort(key=lambda c: (-c["count"], c["cluster"]))
+    return cards
+
+
+def merge_clusters(proj: Project, cids: list[int], name: str | None) -> dict:
+    """Make several face groups one person. Returns {"error", "names"} when they carry different names
+    and none was chosen. The merged group survives later face searches."""
+    marks = ",".join("?" * len(cids))
+    with proj.lock:
+        rows = proj.db.execute(f"SELECT id, person FROM faces WHERE cluster IN ({marks})", cids).fetchall()
+    if len(rows) < 1:
+        return {"error": "Nothing to merge."}
+    names = sorted({r[1] for r in rows if r[1]})
+    if not name:
+        if len(names) > 1:
+            return {"error": "These groups have different names. Choose which name to keep.", "names": names}
+        name = names[0] if names else None
+    target = 2 * SPLIT + min(r[0] for r in rows)
+    with proj.lock:
+        proj.db.execute(f"UPDATE faces SET cluster=?, person=? WHERE cluster IN ({marks})", [target, name] + cids)
+        if name:
+            known = dict(proj.db.execute("SELECT name, birth_year FROM people").fetchall())
+            birth = known.get(name) or next((known[n] for n in names if known.get(n)), None)
+            proj.db.execute("INSERT OR REPLACE INTO people(name, birth_year) VALUES(?, ?)", (name, birth))
+            for old in names:
+                if old != name and not proj.db.execute("SELECT 1 FROM faces WHERE person=? LIMIT 1", (old,)).fetchone():
+                    proj.db.execute("DELETE FROM people WHERE name=?", (old,))
+        proj.db.commit()
+    return {"ok": True, "name": name or "", "faces": len(rows), "cluster": target}

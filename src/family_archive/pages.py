@@ -56,11 +56,13 @@ def _lattice(lab: np.ndarray) -> tuple[np.ndarray, float, np.ndarray]:
     return mag, peak, mag / (np.sqrt(cv2.GaussianBlur(b * b, (0, 0), 10)) + 1e-3)
 
 
-def _plain_paper(sm: np.ndarray) -> np.ndarray | None:
+def _plain_paper(sm: np.ndarray, rank: int = 0) -> np.ndarray | None:
     """Plain album paper (or scanner lid) found by its colour: the most common smooth colour in the scan.
 
     Returns a mask the size of `sm`, or None when no single plain colour covers a fair share of it.
     Works when prints run to the edge of the scan, where looking only at the border would not.
+    rank 1, 2 give the next most common plain colours: on a black page of white-bordered prints the
+    white of the prints can outweigh the paper.
     """
     h, w = sm.shape[:2]
     s = min(1.0, 480.0 / max(h, w))
@@ -73,10 +75,19 @@ def _plain_paper(sm: np.ndarray) -> np.ndarray | None:
         return None
     q = (lab[..., 0] // 14) * 10000 + (lab[..., 1] // 8) * 100 + lab[..., 2] // 8
     vals, counts = np.unique(q[smooth], return_counts=True)
-    seed = (q == vals[np.argmax(counts)]) & smooth
-    if seed.mean() < 0.025:
+    chosen = []                                               # distinct plain colours, most common first
+    for i in np.argsort(-counts):
+        seed = (q == vals[i]) & smooth
+        if seed.mean() < 0.025:
+            break
+        c = np.median(lab[seed], axis=0)
+        if all(abs(c[0] - o[0]) > 30 or abs(c[1] - o[1]) > 9 or abs(c[2] - o[2]) > 11 for o in chosen):
+            chosen.append(c)
+        if len(chosen) > rank:
+            break
+    if len(chosen) <= rank:
         return None
-    c = np.median(lab[seed], axis=0)
+    c = chosen[rank]
     tone = ((np.abs(lab[..., 0] - c[0]) <= 24) & (np.abs(lab[..., 1] - c[1]) <= 7)
             & (np.abs(lab[..., 2] - c[2]) <= 9))
     paper = tone & (rough < 9.0)
@@ -111,7 +122,15 @@ def split_plain(img: np.ndarray) -> list[dict] | None:
     sm = cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else img
     if sm.dtype != np.uint8:
         sm = (sm >> 8).astype(np.uint8)
-    paper = _plain_paper(sm)
+    for rank in range(3):                                     # the paper is the first plain colour that gives a page
+        found = _prints_on(sm, _plain_paper(sm, rank), s)
+        if found:
+            return found[1]
+    return None
+
+
+def _prints_on(sm: np.ndarray, paper: np.ndarray | None, s: float):
+    """(area covered, pictures) for the prints standing on this paper, or None when it is not a page."""
     if paper is None or not 0.05 <= paper.mean() <= 0.95:
         return None
     h, w = sm.shape[:2]
@@ -164,9 +183,9 @@ def split_plain(img: np.ndarray) -> list[dict] | None:
     rects = [r for r, _ in prints]
     rects.sort(key=lambda r: (round(r[0][1] / (0.12 * h)), r[0][0]))
     pad = 0.008 * max(h, w)
-    return [{"region": [round(float(cx) / s, 1), round(float(cy) / s, 1), round(float(rw + pad) / s, 1),
-                        round(float(rh + pad) / s, 1), round(float(ang), 2)], "caption": ""}
-            for (cx, cy), (rw, rh), ang in rects]
+    return covered, [{"region": [round(float(cx) / s, 1), round(float(cy) / s, 1), round(float(rw + pad) / s, 1),
+                                 round(float(rh + pad) / s, 1), round(float(ang), 2)], "caption": ""}
+                     for (cx, cy), (rw, rh), ang in rects]
 
 
 def _on_page(sm: np.ndarray, face_boxes=()) -> tuple[np.ndarray, bool]:

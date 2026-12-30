@@ -1,5 +1,6 @@
 """Tests that need no face models: run with `pytest`."""
 import hashlib
+import json
 
 import cv2
 import numpy as np
@@ -316,3 +317,70 @@ def test_prints_on_plain_black_paper_are_split(tmp_path):
     proj = Project.create(tmp_path / "proj", src)
     c = analyze(proj, use_faces=False, progress=lambda *_: None)
     assert c["pages"] == 1 and [i.get("kind") for i in proj.items()] == ["page"] + ["part"] * 4
+
+
+def test_bulk_review_duplicates_and_person_merge(tmp_path):
+    """Many decisions at once, re-running picked pictures, look-alike search and one identity per person."""
+    from family_archive.analyze import reprocess
+    from family_archive.dupes import find_duplicates
+    from family_archive.faces import SPLIT, clusters_view
+    from family_archive.web import create_app
+    src = tmp_path / "scans"
+    src.mkdir()
+    scan = _scan(tilt=0.0)
+    cv2.imwrite(str(src / "a.png"), scan)
+    cv2.imwrite(str(src / "a_copy.jpg"), cv2.convertScaleAbs(scan, alpha=0.93, beta=6))    # the same print, scanned darker
+    other = np.full((900, 1300, 3), 240, np.uint8)
+    other[120:780, 150:1150] = _grain(660, 1000, (70, 140, 90), 21)
+    cv2.imwrite(str(src / "other.png"), other)
+    page, _ = _black_page()
+    cv2.imwrite(str(src / "page.png"), page)
+    proj = Project.create(tmp_path / "proj", src)
+    analyze(proj, use_faces=False, progress=lambda *_: None)
+    client = create_app(proj).test_client()
+    by = {i["relpath"]: i for i in proj.items()}
+    singles = [by["a.png"]["id"], by["a_copy.jpg"]["id"], by["other.png"]["id"]]
+
+    # one decision for many; the page itself is not a picture and is skipped
+    r = client.post("/api/items/status", json={"ids": singles + [by["page.png"]["id"]], "status": "approved"}).get_json()
+    assert len(r["items"]) == 3 and proj.get(by["page.png"]["id"])["status"] == "excluded"
+    assert client.post("/api/items/status", json={"ids": singles[:1], "status": "pending"}).get_json()["items"][0]["status"] == "pending"
+
+    # approve a whole album page: its waiting pictures are approved and the page counts as finished
+    assert client.get("/api/status").get_json()["pages_open"] == 1
+    assert client.post(f"/api/page/{by['page.png']['id']}/approve", json={}).get_json()["approved"] == 4
+    assert client.get("/api/status").get_json()["pages_open"] == 0
+
+    # re-run on picked pictures: an approved, hand-adjusted single gets a fresh proposal and goes back to review;
+    # the page is split again and its pictures wait for review again
+    it = proj.get(singles[1])
+    it["recipe"] = dict(it["recipe"], crop=[0.3, 0.3, 0.6, 0.6])
+    proj.put(it)
+    c = reprocess(proj, [singles[1], by["page.png"]["id"]], use_faces=False, progress=lambda *_: None)
+    assert c == {"pictures": 1, "pages": 1, "failed": 0}
+    it = proj.get(singles[1])
+    assert it["status"] == "pending" and it["recipe"] == it["proposed"] and it["recipe"]["crop"] != [0.3, 0.3, 0.6, 0.6]
+    assert all(p["status"] == "pending" for p in proj.items() if p.get("kind") == "part")
+
+    # duplicates: the two scans of the same print are grouped, the different picture is not
+    assert find_duplicates(proj, progress=lambda *_: None) == 1
+    g = client.get("/api/duplicates").get_json()["groups"]
+    assert len(g) == 1 and {i["relpath"] for i in g[0]} == {"a.png", "a_copy.jpg"}
+    client.post("/api/items/status", json={"ids": [g[0][1]["id"]], "status": "excluded"})
+    assert client.get("/api/duplicates").get_json()["groups"] == []          # only one copy left in play
+
+    # people: two face groups become one identity, and stay one card
+    with proj.lock:
+        for k, (cluster, person) in enumerate([(1, "Terry"), (1, "Terry"), (2, None), (3, "Baby Terry")]):
+            emb = np.zeros(512, np.float32); emb[k] = 1
+            proj.db.execute("INSERT INTO faces(item, data, emb, cluster, person) VALUES(?,?,?,?,?)",
+                            (singles[0], json.dumps({"box": [0, 0, 1, 1], "conf": 0.9, "age": 5 * k}), emb.tobytes(), cluster, person))
+        proj.db.commit()
+    assert client.post("/api/people/merge", json={"clusters": [1]}).status_code == 400
+    r = client.post("/api/people/merge", json={"clusters": [1, 2, 3]})
+    assert r.status_code == 400 and r.get_json()["names"] == ["Baby Terry", "Terry"]
+    r = client.post("/api/people/merge", json={"clusters": [1, 2, 3], "name": "Terry"}).get_json()
+    assert r["ok"] and r["faces"] == 4 and r["cluster"] >= 2 * SPLIT
+    cards = clusters_view(proj)
+    assert len(cards) == 1 and cards[0]["name"] == "Terry" and cards[0]["count"] == 4
+    assert "Baby Terry" not in proj.people() and "Terry" in proj.people()

@@ -14,7 +14,7 @@ from collections import deque
 
 from .project import Project
 
-LABELS = {"analyze": "Analysing scans", "recheck": "Re-checking unapproved pictures", "faces": "Finding faces", "export": "Building the library",
+LABELS = {"analyze": "Analysing scans", "reprocess": "Re-running the selected pictures", "duplicates": "Looking for duplicates", "recheck": "Re-checking unapproved pictures", "faces": "Finding faces", "export": "Building the library",
           "video": "Making the video"}
 _COUNT = re.compile(r"(\d+)/(\d+)")
 
@@ -110,6 +110,19 @@ class Jobs:
                 result = (f"{c['new']} analysed, {c['improved']} re-checked, {c['skipped']} left as they are, "
                           f"{c['failed']} could not be read."
                           + (f" {c['pages']} album pages split into separate pictures." if c["pages"] else ""))
+            elif kind == "reprocess":
+                from .analyze import reprocess
+                ids = [str(i) for i in params.get("ids") or []]
+                if not ids:
+                    raise SystemExit("No pictures were selected.")
+                c = reprocess(proj, ids, use_faces=params.get("faces", True), progress=progress)
+                result = (f"{c['pictures']} pictures have a new proposal, {c['pages']} scans split into separate "
+                          f"pictures, {c['failed']} failed. They are back under To review.")
+            elif kind == "duplicates":
+                from .dupes import find_duplicates
+                n = find_duplicates(proj, progress=progress)
+                result = f"{n} groups of look-alike pictures found. Review them on the Duplicates page." if n \
+                    else "No duplicates found."
             elif kind == "faces":
                 from .dates import estimate_years
                 from .faces import scan_faces

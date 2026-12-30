@@ -21,7 +21,7 @@ from pathlib import Path
 import cv2
 
 from .imaging import load_image, resize_max
-from .project import Project
+from .project import Project, item_id
 
 MIN_SAMPLES = 5
 
@@ -107,6 +107,12 @@ def correction_report(proj: Project, max_images: int = 80) -> tuple[Path, int]:
                           "proposed": it["proposed"], "final": it["recipe"], "size": [it.get("w"), it.get("h")],
                           "manual_split": bool(it.get("manual_split")), "region": it.get("region"),
                           "caption": it.get("caption") or ""})
+            if it.get("kind") == "page":                    # where you put the pictures on this page
+                boxes, n = [], 1
+                while (p := proj.get(item_id(f"{it['relpath']}#{n}"))):
+                    boxes.append(p.get("region"))
+                    n += 1
+                cases[-1]["boxes"] = boxes
     folder = proj.root / "feedback"
     folder.mkdir(exist_ok=True)
     out = folder / f"corrections-{datetime.datetime.now():%Y%m%d-%H%M}.zip"

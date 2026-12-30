@@ -1,6 +1,8 @@
 """Step 1: look at every scan and propose a recipe. Nothing is applied yet."""
 from __future__ import annotations
 
+import json
+
 import datetime
 import re
 
@@ -143,6 +145,52 @@ def parts_of(proj: Project, rel: str) -> list[dict]:
 def untouched(it: dict) -> bool:
     """Still exactly the automatic proposal: nothing you decided or adjusted would be lost by redoing it."""
     return it["status"] == "pending" and it["recipe"] == it["proposed"] and not it.get("caption_edited")
+
+
+def reprocess(proj: Project, ids: list[str], use_faces: bool = True, progress=print, pages: bool = True) -> dict:
+    """Run the automatic work again on the pictures you picked, whatever their state, and put them back
+    in "to review". Whole scans are checked for separate pictures again (page split); single pictures and
+    pictures cut from a page get a new rotation, crop and enhancement proposal."""
+    engine = None
+    if use_faces:
+        from .faces import FaceEngine
+        engine = FaceEngine(recognise=False)
+    prefs = learn(proj)
+    counts = {"pictures": 0, "pages": 0, "failed": 0}
+    for n, iid in enumerate(ids, 1):
+        it = proj.get(iid)                                  # read now: an earlier page in the list may have replaced it
+        if not it:
+            continue
+        rel = it["relpath"]
+        if it.get("kind") == "page" and not pages:
+            continue
+        try:
+            if it.get("kind") != "part" and pages:
+                path = proj.source / rel
+                img = load_image(path)
+                found = split_page(img, _face_boxes(engine)) if looks_patterned(img) else split_plain(img)
+                if found:
+                    store_page(proj, rel, iid, it.get("sig"), img, found, engine, icc_profile(path),
+                               (it.get("w"), it.get("h"), it.get("bits")), force=True, prefs=prefs)
+                    counts["pages"] += 1
+                    progress(f"processed {n}/{len(ids)}")
+                    continue
+                del img
+            if it.get("kind") == "page":                    # no separate pictures found: it is one picture again
+                for p in parts_of(proj, rel):
+                    proj.delete(p["id"])
+                for k in ("kind", "parts", "manual_split", "checked", "missed"):
+                    it.pop(k, None)
+            recipe, flags = propose(load_image(proj.proxy_path(iid)), engine, prefs=prefs)
+            it.update(proposed=recipe, recipe=json.loads(json.dumps(recipe)), flags=flags, status="pending",
+                      av=ANALYSIS_VERSION, pv=prefs["rev"])
+            proj.put(it)
+            counts["pictures"] += 1
+        except Exception as e:
+            progress(f"! {rel}: {e}")
+            counts["failed"] += 1
+        progress(f"processed {n}/{len(ids)}")
+    return counts
 
 
 def analyze(proj: Project, use_faces: bool = True, force: bool = False, progress=print,

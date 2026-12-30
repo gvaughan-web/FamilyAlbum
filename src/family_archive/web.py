@@ -14,7 +14,8 @@ from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
 from .dates import estimate_years
 from .analyze import ANALYSIS_VERSION, _face_boxes, parts_of, propose, store_page, untouched
-from .faces import SPLIT, clusters_view
+from .dupes import duplicates_view
+from .faces import SPLIT, clusters_view, merge_clusters
 from .imaging import icc_profile
 from .jobs import Jobs, log
 from .learning import correction_report, describe, learn
@@ -91,6 +92,9 @@ def create_app(proj: Project) -> Flask:
             "redo": sum(1 for i in items if i.get("kind") != "page" and untouched(i)),
             "pages": sum(1 for i in items if i.get("kind") == "page"),
             "pages_look": sum(1 for i in items if i.get("kind") == "page" and i.get("missed") and not i.get("checked")),
+            "pages_open": sum(1 for i in items if i.get("kind") == "page" and (
+                not i.get("checked") or any(p["status"] == "pending" for p in parts_of(proj, i["relpath"])))),
+            "dupes": len(duplicates_view(proj)), "dupes_searched": proj.get_meta("dupes") is not None,
             "faces": faces, "faces_named": named, "people": sorted(proj.people()),
             "exported": exported, "videos": videos, "music": music,
             "tools": {"ffmpeg": bool(shutil.which("ffmpeg")), "exiftool": bool(shutil.which("exiftool"))},
@@ -161,6 +165,54 @@ def create_app(proj: Project) -> Flask:
         it["checked"] = bool((request.get_json(force=True) or {}).get("checked", True))
         proj.put(it)
         return jsonify({"checked": it["checked"]})
+
+    @app.post("/api/page/<iid>/approve")
+    def page_approve(iid):
+        """The page is right as it is: approve every picture on it that is still waiting, and mark it checked."""
+        it = item_or_404(iid)
+        n = 0
+        for p in part_items(it["relpath"]):
+            if p["status"] == "pending":
+                p["status"] = "approved"
+                proj.put(p)
+                n += 1
+        it["checked"] = True
+        proj.put(it)
+        return jsonify({"approved": n})
+
+    @app.post("/api/items/status")
+    def many_status():
+        """One decision for many pictures at once (quick approval, mass select)."""
+        body = request.get_json(force=True) or {}
+        status = body.get("status")
+        if status not in STATUSES:
+            return jsonify({"error": "Unknown decision."}), 400
+        out = []
+        for iid in body.get("ids") or []:
+            it = proj.get(str(iid))
+            if not it or it.get("kind") == "page":          # a page is not a picture: its pictures carry the decisions
+                continue
+            it["status"] = status
+            proj.put(it)
+            out.append(_public(it))
+        if out:
+            log("review", f"{len(out)} pictures set to {status}")
+        return jsonify({"items": out})
+
+    @app.get("/api/duplicates")
+    def duplicates():
+        return jsonify({"searched": proj.get_meta("dupes") is not None,
+                        "groups": [[_public(i) for i in g] for g in duplicates_view(proj)]})
+
+    @app.post("/api/duplicates/ignore")
+    def duplicates_ignore():
+        """These pictures are not duplicates of each other: do not show the group again."""
+        ids = sorted(str(i) for i in (request.get_json(force=True) or {}).get("ids") or [])
+        ignored = proj.get_meta("dupes_ignored") or []
+        if len(ids) > 1 and ids not in ignored:
+            ignored.append(ids)
+            proj.set_meta("dupes_ignored", ignored)
+        return jsonify({"ok": True})
 
     @app.get("/api/settings")
     def get_settings():
@@ -348,7 +400,7 @@ def create_app(proj: Project) -> Flask:
         size = max(64, min(int(request.args.get("s", 1100)), 1600))
         rev = _rev(it)
         versioned = request.args.get("v") == rev
-        if kind == "after" and size <= 400:
+        if kind == "after" and size <= 720:
             # grid thumbnails: rendered once, kept on disk until the recipe changes
             cached = thumbs / f"{iid}_{rev}_{size}.jpg"
             if cached.exists():
@@ -361,9 +413,10 @@ def create_app(proj: Project) -> Flask:
         if kind != "after":
             abort(404)
         data = _encode(src if it["status"] == "original" else apply_recipe(src, it["recipe"]), size)
-        if size <= 400:
+        if size <= 720:
             for old in thumbs.glob(f"{iid}_*.jpg"):
-                old.unlink(missing_ok=True)
+                if not old.name.startswith(f"{iid}_{rev}_"):     # copies of an earlier version of this picture
+                    old.unlink(missing_ok=True)
             cached.write_bytes(data)
         return _respond(data, versioned)
 
@@ -374,13 +427,27 @@ def create_app(proj: Project) -> Flask:
 
     @app.post("/api/cluster/<int:cid>")
     def name_cluster(cid):
-        name = (request.get_json(force=True).get("name") or "").strip() or None
+        body = request.get_json(force=True)
+        name = (body.get("name") or "").strip() or None
+        cids = [int(c) for c in body.get("clusters") or [cid]]   # a person can be several groups
         with proj.lock:
-            proj.db.execute("UPDATE faces SET person=? WHERE cluster=?", (name, cid))
+            proj.db.execute(f"UPDATE faces SET person=? WHERE cluster IN ({','.join('?' * len(cids))})", [name] + cids)
             proj.db.commit()
         if name and name not in proj.people():
             proj.set_person(name, None)
         return jsonify({"ok": True})
+
+    @app.post("/api/people/merge")
+    def merge_people():
+        """Several face groups are one person (the baby and the grown-up): make them one identity."""
+        body = request.get_json(force=True) or {}
+        cids = sorted({int(c) for c in body.get("clusters") or []})
+        if len(cids) < 2:
+            return jsonify({"error": "Select at least two groups to merge."}), 400
+        r = merge_clusters(proj, cids, (body.get("name") or "").strip() or None)
+        if r.get("ok"):
+            log("review", f"merged {len(cids)} face groups into {r['name'] or 'one unnamed person'}")
+        return jsonify(r), (200 if r.get("ok") else 400)
 
     @app.post("/api/person")
     def person():
