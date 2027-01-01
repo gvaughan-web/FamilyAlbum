@@ -2,7 +2,7 @@ name: Docker image
 
 on:
   push:
-    branches: [main, order-save]
+    branches: [main, video-follow-order]
   workflow_dispatch:
 
 permissions:

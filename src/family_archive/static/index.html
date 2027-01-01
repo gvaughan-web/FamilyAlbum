@@ -287,7 +287,7 @@
       <div class="row"><strong style="width:120px">Section slides</strong>
         <label><select id="voSections"><option value="decade">One before each decade</option><option value="year">One before each year</option><option value="folder">One before each library folder (its name)</option><option value="none">None</option></select></label></div>
       <div class="row"><strong style="width:120px">Picture order</strong>
-        <label><select id="voOrder"><option value="date">Oldest first, by year</option><option value="library">My order from the Order page</option></select></label></div>
+        <label><select id="voOrder"><option value="auto">My order from the Order page, once I have set one</option><option value="library">My order from the Order page</option><option value="date">Oldest first, by year</option></select></label> <span id="voOrderNow" class="dim"></span></div>
       <div class="row"><strong style="width:120px">On each picture</strong>
         <label><input type="checkbox" id="voCaption"> Caption</label>
         <label><input type="checkbox" id="voYear"> Year</label>
@@ -1210,9 +1210,10 @@ async function refresh() {
   $('sTrash').textContent = st.delete ? `${plural(st.delete, 'picture')} flagged for deletion.` : 'Nothing is flagged.';
   $('trashLib').disabled = $('trashShow').disabled = !st.delete;
   if (document.activeElement !== $('optLayout')) $('optLayout').value = st.settings.layout || 'source';
+  $('voOrderNow').textContent = st.video.order === 'library' ? 'Now: the video follows your Order page, folder by folder.' : 'Now: oldest first.';
   if (!voLoaded) { voLoaded = true; const v = st.video;
     $('optTitle').value = v.title; $('optSecs').value = v.seconds; $('voTitleCard').checked = v.title_card; $('voSubtitle').value = v.subtitle; $('voEnd').value = v.end_text;
-    $('voSections').value = v.sections; $('voOrder').value = v.order; $('voCaption').checked = v.show_caption; $('voYear').checked = v.show_year; $('voPeople').checked = v.show_people; $('voText').value = v.text_size;
+    $('voSections').value = v.sections; $('voOrder').value = v.sequence; $('voCaption').checked = v.show_caption; $('voYear').checked = v.show_year; $('voPeople').checked = v.show_people; $('voText').value = v.text_size;
     $('voMotion').checked = v.motion; $('voFade').value = v.fade; $('voFrom').value = v.year_from || ''; $('voTo').value = v.year_to || ''; $('voLimit').value = v.limit || ''; }
   { const lim = parseInt($('voLimit').value) || 0, all = st.approved + st.original, n = lim ? Math.min(lim, all) : all, ranged = $('voFrom').value || $('voTo').value;
     const secs = n * Math.max(0.5, (parseFloat($('optSecs').value) || 4.5) - (parseFloat($('voFade').value) || 0)), h = Math.floor(secs / 3600), m = Math.round(secs % 3600 / 60);
@@ -1255,7 +1256,7 @@ $('runExport').onclick = () => run('export', {format: $('optFormat').value, layo
 $('optLayout').onchange = () => api('/api/settings', {layout: $('optLayout').value});
 let voLoaded = false;
 const videoOptions = () => ({title: $('optTitle').value, seconds: $('optSecs').value, title_card: $('voTitleCard').checked, subtitle: $('voSubtitle').value, end_text: $('voEnd').value,
-  sections: $('voSections').value, order: $('voOrder').value, show_caption: $('voCaption').checked, show_year: $('voYear').checked, show_people: $('voPeople').checked, text_size: $('voText').value,
+  sections: $('voSections').value, sequence: $('voOrder').value, show_caption: $('voCaption').checked, show_year: $('voYear').checked, show_people: $('voPeople').checked, text_size: $('voText').value,
   motion: $('voMotion').checked, fade: $('voFade').value, year_from: $('voFrom').value, year_to: $('voTo').value, limit: $('voLimit').value});
 ['optTitle', 'optSecs', 'voTitleCard', 'voSubtitle', 'voEnd', 'voSections', 'voOrder', 'voCaption', 'voYear', 'voPeople', 'voText', 'voMotion', 'voFade', 'voFrom', 'voTo', 'voLimit']
   .forEach(id => $(id).addEventListener('change', async () => { await api('/api/settings', {video: videoOptions()}); refresh(); }));

@@ -479,11 +479,16 @@ def test_video_options(tmp_path):
     # your own order from the Order page, with a slide naming each library folder
     from family_archive import arrange
     arrange.save(proj, [{"key": "1968 Trip", "name": "The big trip", "ids": []}, {"key": "1955 Summer", "name": "", "ids": []}])
-    plan = _timeline(proj, 320, 180, 10, video_options(proj, {"order": "library", "sections": "folder", "title_card": False}), None)[0]
+    # once you have set an order, the video follows it without being told, and names your folders
+    auto = video_options(proj, {"title_card": False})
+    assert (auto["sequence"], auto["order"], auto["sections"]) == ("auto", "library", "folder")
+    assert video_options(proj, {"sequence": "date"})["order"] == "date"
+    plan = _timeline(proj, 320, 180, 10, auto, None)[0]
     assert [p[0] for p in plan] == ["card", "photo", "card", "photo", "card", "photo"]
     assert [p[1][0][0] for p in plan if p[0] == "card"] == ["The big trip", "1955 Summer", "1962 Winter"]
     assert [p[1]["relpath"].split("/")[0] for p in plan if p[0] == "photo"] == ["1968 Trip", "1955 Summer", "1962 Winter"]
     proj.set_meta("arrange", {})
+    assert video_options(proj, {})["order"] == "date" and video_options(proj, {"sequence": "library"})["order"] == "library"
     o = video_options(proj, {"seconds": "abc", "fade": 99, "text_size": "huge", "limit": "", "year_to": "1970"})
     assert (o["seconds"], o["fade"], o["text_size"], o["limit"], o["year_to"]) == (4.5, 3.0, "medium", None, 1970)
 
