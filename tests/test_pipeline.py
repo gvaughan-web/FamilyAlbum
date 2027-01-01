@@ -486,3 +486,65 @@ def test_video_options(tmp_path):
     frames = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
                              "stream=nb_read_frames", "-of", "csv=p=0", str(out)], capture_output=True, text=True)
     assert int(frames.stdout.strip()) == 60
+
+
+def test_library_order_folder_names_and_numbering(tmp_path):
+    """Your order and folder names are applied to the existing library by renaming files, and the
+    manifest follows; pictures approved later join the end of their folder."""
+    import csv
+    from family_archive import arrange
+    from family_archive.web import create_app
+    src = tmp_path / "scans"
+    quiet = lambda *_: None
+    for folder, names in (("Box A", ["a1", "a2", "a3"]), ("Box B", ["b1", "b2"])):
+        (src / folder).mkdir(parents=True)
+        for k, n in enumerate(names):
+            im = np.full((600, 900, 3), 240, np.uint8)
+            im[80:520, 100:800] = _grain(440, 700, (60 + 50 * k, 120, 200 - 40 * k), hash(n) % 1000)
+            cv2.imwrite(str(src / folder / f"{n}.png"), im)
+    proj = Project.create(tmp_path / "proj", src)
+    analyze(proj, use_faces=False, progress=quiet)
+    for it in proj.items():
+        it["status"] = "approved"
+        proj.put(it)
+    assert export(proj, progress=quiet)["written"] == 5
+    lib = proj.output
+    stamp = (lib / "Box A" / "a1.jpg").stat().st_mtime_ns
+    client = create_app(proj).test_client()
+    view = client.get("/api/arrange").get_json()
+    assert [f["key"] for f in view["folders"]] == ["Box A", "Box B"] and not view["numbered"] and view["todo"] == 0
+    ids = {i["file"]: i["id"] for f in view["folders"] for i in f["items"]}
+
+    # Box B first and renamed; inside Box A: a3, a1, a2. Nothing on disk changes until the library is built
+    view = client.post("/api/arrange", json={"numbered": True, "folders": [
+        {"key": "Box B", "name": "01 Grandparents: the early years?", "ids": [ids["b2.jpg"], ids["b1.jpg"]]},
+        {"key": "Box A", "name": "", "ids": [ids["a3.jpg"], ids["a1.jpg"], ids["a2.jpg"]]}]}).get_json()
+    assert view["todo"] == 5 and (lib / "Box A" / "a1.jpg").exists()
+    assert [(f["name"], [i["file"] for i in f["items"]]) for f in view["folders"]] == [
+        ("01 Grandparents the early years", ["00001_b2.jpg", "00002_b1.jpg"]),
+        ("Box A", ["00003_a3.jpg", "00004_a1.jpg", "00005_a2.jpg"])]
+    c = export(proj, progress=quiet)
+    assert c["moved"] == 5 and c["written"] == 0                       # renamed, not made again
+    assert (lib / "Box A" / "00004_a1.jpg").stat().st_mtime_ns == stamp
+    assert sorted(p.name for p in (lib / "01 Grandparents the early years").iterdir()) == ["00001_b2.jpg", "00002_b1.jpg"]
+    assert not (lib / "Box B").exists() and not (lib / "Box A" / "a1.jpg").exists()
+    rows = list(csv.DictReader(open(lib / "manifest.csv", encoding="utf-8")))
+    assert [r["order"] for r in rows] == ["1", "2", "3", "4", "5"] and rows[0]["library_file"].endswith("00001_b2.jpg")
+    assert client.get("/api/arrange").get_json()["todo"] == 0 and export(proj, progress=quiet)["unchanged"] == 5
+
+    # a picture approved later joins the end of its folder and the numbers after it shift
+    im = np.full((600, 900, 3), 240, np.uint8)
+    im[80:520, 100:800] = _grain(440, 700, (200, 60, 60), 77)
+    cv2.imwrite(str(src / "Box B" / "b3.png"), im)
+    analyze(proj, use_faces=False, progress=quiet)
+    new = next(i for i in proj.items() if i["relpath"].endswith("b3.png"))
+    new["status"] = "approved"
+    proj.put(new)
+    c = export(proj, progress=quiet)
+    assert c["written"] == 1 and c["moved"] == 3 and c["unchanged"] == 2
+    assert (lib / "01 Grandparents the early years" / "00003_b3.jpg").exists() and (lib / "Box A" / "00006_a2.jpg").exists()
+
+    # numbers off again: the plain names come back, your order and folder names stay saved
+    client.post("/api/arrange", json={"numbered": False})
+    assert export(proj, progress=quiet)["moved"] == 6 and (lib / "Box A" / "a2.jpg").exists()
+    assert arrange.clean_folder(" ../a\\b:c/.. ", "x") == "a/bc" and arrange.clean_folder("???", "x") == "x"
