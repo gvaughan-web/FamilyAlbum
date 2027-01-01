@@ -239,7 +239,7 @@ Output is a 1080p, 24 frames a second H.264 `.mp4` that plays on phones, TVs and
 **Video options** on the Home page are saved with the project:
 
 - **Opening and closing**: title slide on or off, its second line (the span of years unless you type one), and an optional closing slide.
-- **Picture order**: oldest first by year, or your own order from the Order page.
+- **Picture order**: once you have set an order on the Order page, the video follows it, folder by folder, without being told. You can also force oldest-first by year. In your own order the section slides show your folder names.
 - **Section slides**: one before each decade, each year or each library folder (showing the folder's name), or none.
 - **On each picture**: caption, year, the names of the people recognised in it, and the text size.
 - **Movement**: the slow zoom on or off, and the cross-fade length (0 gives straight cuts).

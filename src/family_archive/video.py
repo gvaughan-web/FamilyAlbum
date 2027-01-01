@@ -87,7 +87,8 @@ VIDEO_DEFAULTS = {
     "motion": True,          # slow zoom on each picture
     "title_card": True, "title": "Our Family",
     "subtitle": "",          # empty = the span of years, e.g. "1943 to 2001"
-    "order": "date",         # "date" = oldest first; "library" = your order from the Order page
+    "sequence": "auto",      # "auto" = your order from the Order page once you have set one, else oldest
+                             # first; "library" = always the Order page; "date" = always oldest first
     "sections": "decade",    # a slide announcing each "decade", "year" or library "folder", or "none"
     "end_text": "",          # a closing slide, e.g. "The End"; empty = none
     "show_caption": True,    # the picture's caption (typed album labels, or yours)
@@ -115,8 +116,13 @@ def video_options(proj: Project, given: dict | None = None) -> dict:
     o["limit"] = num(o["limit"], 1, 100000, None, int) if o["limit"] not in (None, "", 0, "0") else None
     for k in ("year_from", "year_to"):
         o[k] = num(o[k], 1800, 2200, None, int) if o[k] not in (None, "") else None
-    if o["order"] not in ("date", "library"):
-        o["order"] = "date"
+    if o["sequence"] not in ("auto", "date", "library"):
+        o["sequence"] = "auto"
+    arranged_by_you = bool((proj.get_meta("arrange") or {}).get("folders"))
+    # "order" is what will actually be used, worked out here and never saved
+    o["order"] = "library" if o["sequence"] == "library" or (o["sequence"] == "auto" and arranged_by_you) else "date"
+    if o["order"] == "library" and o["sections"] in ("decade", "year"):
+        o["sections"] = "folder"     # in your own order the years jump about: announce your folders instead
     if o["sections"] not in ("decade", "year", "folder", "none"):
         o["sections"] = "decade"
     if o["text_size"] not in ("small", "medium", "large"):
