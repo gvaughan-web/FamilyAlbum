@@ -12,6 +12,8 @@ are not in "ids" yet (approved later) follow at the end of their folder; folders
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from pathlib import Path, PurePosixPath
 
@@ -107,12 +109,20 @@ def save(proj: Project, folders: list[dict], numbered: bool | None = None) -> No
     proj.set_meta("arrange", arr)
 
 
+def look(item: dict) -> str:
+    """Changes when you adjust a picture (crop, rotation, enhancement, caption), so a stale library copy shows."""
+    return hashlib.sha1(json.dumps([item["recipe"], item["status"], item.get("caption") or ""],
+                                   sort_keys=True).encode()).hexdigest()[:16]
+
+
 def pending_changes(proj: Project) -> int:
-    """How many library files are not yet where the arrangement says (renames, moves, not yet exported)."""
+    """How many library files are not yet as the arrangement says: to rename, move, write, or make again
+    because you adjusted the picture since the library was last built."""
     n = 0
     for f in arranged(proj)["folders"]:
         for r in f["items"]:
             want = proj.output / f["name"] / r["file"] if f["name"] else proj.output / r["file"]
-            if ((r["item"].get("exported") or {}).get("path")) != str(want):
+            done = r["item"].get("exported") or {}
+            if done.get("path") != str(want) or done.get("look", look(r["item"])) != look(r["item"]):
                 n += 1
     return n
