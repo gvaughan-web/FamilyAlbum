@@ -12,23 +12,11 @@ import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
+from .arrange import destinations
 from .faces import load_faces
 from .imaging import apply_recipe, icc_profile, load_image, save_image
 from .pages import extract_region
 from .project import Project, final_year, item_stem, source_relpath
-
-
-def _dest(proj: Project, item: dict, ext: str, layout: str) -> Path:
-    rel = PurePosixPath(source_relpath(item))
-    stem = item_stem(item)
-    year, _ = final_year(item)
-    if layout == "date" and year:
-        return proj.output / f"{year // 10 * 10}s" / str(year) / f"{year}_{stem}{ext}"
-    if layout == "date":
-        return proj.output / "undated" / rel.parent / f"{stem}{ext}"
-    if layout == "source_year":                      # your scan folders, with a year folder inside each
-        return proj.output / rel.parent / (str(year) if year else "undated") / f"{stem}{ext}"
-    return proj.output / rel.parent / f"{stem}{ext}"  # "source": the same folders as the scans
 
 
 def _tag(path: Path, year: int | None, people: list[str], src: Path, caption: str = "") -> None:
@@ -54,7 +42,10 @@ def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: 
     layout = layout or (proj.get_meta("settings") or {}).get("layout") or "source"
     if layout not in LAYOUTS:
         raise SystemExit(f"Unknown library layout '{layout}'.")
-    ext = {"jpg": ".jpg", "tiff": ".tif", "png": ".png"}[fmt]
+    settings = proj.get_meta("settings") or {}
+    if settings.get("format") != fmt:                 # remembered, so the Order page shows the right names
+        proj.set_meta("settings", dict(settings, format=fmt))
+    where = destinations(proj, fmt, layout)           # your folder names, your order, the running numbers
     exiftool = shutil.which("exiftool")
     people_by_item: dict[str, set] = {}
     for f in load_faces(proj):
@@ -62,7 +53,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: 
             people_by_item.setdefault(f["item"], set()).add(f["person"])
     proj.output.mkdir(parents=True, exist_ok=True)
     items = proj.items(("approved", "original"))
-    rows, counts, used = [], {"written": 0, "unchanged": 0, "moved": 0, "failed": 0}, set()
+    rows, counts = [], {"written": 0, "unchanged": 0, "moved": 0, "failed": 0}
     last: dict = {"path": None, "img": None}
 
     def source_image(it: dict, src: Path):
@@ -75,10 +66,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: 
         src = proj.source / source_relpath(it)
         keep_original = it["status"] == "original"
         copy_file = keep_original and not it.get("region")
-        dest = _dest(proj, it, src.suffix.lower() if copy_file else ext, layout)
-        while dest in used:  # two scans with the same name in different folders
-            dest = dest.with_name(dest.stem + "_" + it["id"][:4] + dest.suffix)
-        used.add(dest)
+        dest, order = where[it["id"]]
         year, year_src = final_year(it)
         people = sorted(people_by_item.get(it["id"], []))
         caption = it.get("caption") or ""
@@ -116,7 +104,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: 
             progress(f"  ! {it['relpath']}: {e}")
             counts["failed"] += 1
             continue
-        rows.append([it["relpath"], str(dest.relative_to(proj.output)), it["status"],
+        rows.append([order, it["relpath"], str(dest.relative_to(proj.output)), it["status"],
                      year or "", year_src, "; ".join(people), caption, json.dumps(it["recipe"])])
         progress(f"exported {n}/{len(items)}")
     # remove library copies of pictures that are no longer approved
@@ -133,7 +121,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: 
             d.rmdir()   # tidy folders left empty when a year changed
     with open(proj.output / "manifest.csv", "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["original", "library_file", "decision", "year", "year_from", "people", "caption", "recipe"])
-        w.writerows(rows)
+        w.writerow(["order", "original", "library_file", "decision", "year", "year_from", "people", "caption", "recipe"])
+        w.writerows(sorted(rows, key=lambda r: r[0]))
     counts["exiftool"] = bool(exiftool)
     return counts

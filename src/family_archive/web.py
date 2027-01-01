@@ -14,6 +14,7 @@ from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 
 from .dates import estimate_years
 from .analyze import ANALYSIS_VERSION, _face_boxes, parts_of, propose, store_page, untouched
+from . import arrange
 from .dupes import duplicates_view
 from .export import LAYOUTS
 from .video import video_options
@@ -203,6 +204,31 @@ def create_app(proj: Project) -> Flask:
         if out:
             log("review", f"{len(out)} pictures set to {status}")
         return jsonify({"items": out})
+
+    def arrange_view():
+        a = arrange.arranged(proj)
+        return {"numbered": a["numbered"], "todo": arrange.pending_changes(proj),
+                "layout": (proj.get_meta("settings") or {}).get("layout") or "source",
+                "folders": [{"key": f["key"], "name": f["name"],
+                             "items": [{"id": r["item"]["id"], "rev": _rev(r["item"]), "file": r["file"],
+                                        "number": r["number"], "year": final_year(r["item"])[0],
+                                        "caption": r["item"].get("caption") or ""} for r in f["items"]]}
+                            for f in a["folders"]]}
+
+    @app.get("/api/arrange")
+    def arrange_get():
+        """The library in your order: folders, and the pictures in each, numbered from 1."""
+        return jsonify(arrange_view())
+
+    @app.post("/api/arrange")
+    def arrange_set():
+        """Save the order and folder names. Files change only when the library is built again."""
+        body = request.get_json(force=True) or {}
+        if isinstance(body.get("folders"), list):
+            arrange.save(proj, body["folders"], body.get("numbered"))
+        elif "numbered" in body:
+            arrange.save(proj, (proj.get_meta("arrange") or {}).get("folders", []), body["numbered"])
+        return jsonify(arrange_view())
 
     @app.get("/api/trash")
     def trash_list():

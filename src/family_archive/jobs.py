@@ -137,7 +137,8 @@ class Jobs:
                 from .dates import estimate_years
                 from .export import export
                 estimate_years(proj)
-                c = export(proj, fmt=params.get("format", "jpg"), layout=params.get("layout") or None,
+                fmt = params.get("format") or (proj.get_meta("settings") or {}).get("format") or "jpg"
+                c = export(proj, fmt=fmt, layout=params.get("layout") or None,
                            progress=progress)
                 result = (f"{c['written']} written, {c['moved']} moved to their new folder, "
                           f"{c['unchanged']} unchanged, {c['failed']} failed.")

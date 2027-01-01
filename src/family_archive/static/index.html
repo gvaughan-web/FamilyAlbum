@@ -98,6 +98,22 @@
   .qt .why { position:absolute; left:6px; bottom:6px; right:6px; font-size:12px; color:var(--warn); background:#000b; padding:2px 7px; border-radius:4px; }
   .qt.done { cursor:default; border-color:#3a3f46; } .qt.done img { opacity:.3; }
   #qbar { background:var(--panel); border-top:1px solid var(--line); padding:10px 16px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  #orderView { display:none; padding:12px 16px; }
+  #ordTop { position:sticky; top:53px; z-index:4; background:var(--bg); padding:6px 0 10px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  #ordMain { display:flex; gap:14px; align-items:flex-start; }
+  #ordFolders { flex:none; width:380px; position:sticky; top:112px; max-height:calc(100vh - 130px); overflow:auto; }
+  .of { display:flex; gap:8px; align-items:center; background:var(--panel); border:2px solid var(--line); border-radius:8px; padding:6px 8px; margin-bottom:6px; cursor:grab; }
+  .of.on { border-color:var(--accent); } .of.over { border-top:4px solid var(--ok); } .of.over.after { border-top:2px solid var(--line); border-bottom:4px solid var(--ok); }
+  .of .n, .ot .n { background:#0b0c0e; color:#fff; font:700 14px/24px system-ui; min-width:30px; padding:0 6px; text-align:center; border-radius:12px; flex:none; }
+  .of input { flex:1; min-width:0; } .of .cnt { font-size:12px; color:var(--dim); white-space:nowrap; text-align:right; }
+  #ordPics { flex:1; min-width:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; align-content:start; }
+  .ot { position:relative; background:var(--panel); border:2px solid var(--line); border-radius:8px; overflow:hidden; cursor:grab; user-select:none; }
+  .ot img { width:100%; height:120px; object-fit:contain; background:#0e0f11; display:block; pointer-events:none; }
+  .ot .n { position:absolute; left:5px; top:5px; font-size:15px; }
+  .ot .nm { font-size:11px; padding:3px 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dim); }
+  .ot.sel { border-color:var(--accent); background:#232a33; } .ot.drag { opacity:.35; }
+  .ot.over { box-shadow:-5px 0 0 var(--ok); } .ot.over.after { box-shadow:5px 0 0 var(--ok); }
+  @media (max-width:900px) { #ordMain { display:block; } #ordFolders { width:auto; position:static; max-height:240px; margin-bottom:10px; } }
   #dupesView { display:none; padding:16px; max-width:1300px; margin:auto; }
   .dgroup { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-bottom:12px; }
   .dgroup .tiles { display:flex; gap:10px; flex-wrap:wrap; margin-top:8px; }
@@ -145,6 +161,7 @@
   <button id="tabPhotos">Photos</button>
   <button id="tabPages">Album pages</button>
   <button id="tabDupes">Duplicates</button>
+  <button id="tabOrder" title="Put the library folders and pictures in your own order, rename folders, and number the files">Order</button>
   <button id="tabPeople">People</button>
   <select id="filter" aria-label="Filter">
     <option value="pending">To review</option>
@@ -322,6 +339,22 @@
     <button id="papprove" class="ok" title="The split is right and the pictures look good: approve every picture still waiting on this page, mark the page checked and go to the next">Approve page</button>
     <button id="pclose" title="Back to the pages (Esc)">Close</button>
   </div>
+</section>
+
+<section id="orderView">
+  <div id="ordTop">
+    <strong id="ordState"></strong>
+    <span class="spacer"></span>
+    <span id="ordSel" class="dim"></span>
+    <button id="ordByYear" title="Put this folder's pictures in order of year, then name">Sort folder by year</button>
+    <button id="ordByName">Sort folder by name</button>
+    <button id="ordFirst" title="Move the selected pictures to the start of this folder">To start</button>
+    <button id="ordLast" title="Move the selected pictures to the end of this folder">To end</button>
+    <button id="ordUnnumber" title="Take the numbers off the file names again. Your order and folder names stay saved.">Remove numbers</button>
+    <button id="ordApply" class="ok job" title="Rename the folders and number the files in the library, in this order">Approve and rename library files</button>
+  </div>
+  <p class="dim" style="margin:0 0 10px">Your exported library. Drag folders (left) into the order you want and type a new name for any of them. Click a folder to see its pictures, then drag pictures into order; click pictures to select several and drag them together. The number on each picture is its place in the whole library, counted through the folders from 1. Nothing in the library changes until you press <b>Approve and rename library files</b>: then every file gets its number in front of its name (00001_, 00002_, ...) and the folders get their new names.</p>
+  <div id="ordMain"><div id="ordFolders"></div><div id="ordPics"></div></div>
 </section>
 
 <section id="dupesView">
@@ -752,11 +785,105 @@ function tab(name) {
   ['pagerTop', 'pagerBottom', 'folder', 'filter', 'bulk', 'counts', 'quickBtn', 'selBtn'].forEach(id => $(id).style.display = name === 'photos' ? '' : 'none');
   if (name !== 'photos' && selecting) setSelecting(false);
   $('dupesView').style.display = name === 'dupes' ? 'block' : 'none'; $('tabDupes').classList.toggle('on', name === 'dupes');
+  $('orderView').style.display = name === 'order' ? 'block' : 'none'; $('tabOrder').classList.toggle('on', name === 'order');
   $('tabHome').classList.toggle('on', name === 'home'); $('tabPhotos').classList.toggle('on', name === 'photos');
   $('tabPeople').classList.toggle('on', name === 'people');
-  return name === 'home' ? refresh() : name === 'photos' ? load() : name === 'pages' ? loadPages() : name === 'dupes' ? loadDupes() : loadPeople();
+  return name === 'home' ? refresh() : name === 'photos' ? load() : name === 'pages' ? loadPages() : name === 'dupes' ? loadDupes() : name === 'order' ? loadOrder() : loadPeople();
 }
 $('tabDupes').onclick = () => tab('dupes'); $('goDupes').onclick = () => tab('dupes');
+
+// ---- your own order for the library
+let ord = null, ordCur = 0, ordPick = new Set(), ordDrag = null, ordSaving = Promise.resolve(), ordDirty = false;
+$('tabOrder').onclick = () => tab('order');
+async function loadOrder() { ord = await api('/api/arrange'); ordCur = Math.min(ordCur, Math.max(0, ord.folders.length - 1)); ordPick.clear(); drawOrder(); }
+function renumber() { let n = 0; ord.folders.forEach(f => f.items.forEach(i => { i.number = ++n; })); }
+function saveOrder() {            // every change is kept at once; the library files wait for Approve
+  ordDirty = true; renumber();
+  const body = {folders: ord.folders.map(f => ({key: f.key, name: f.name, ids: f.items.map(i => i.id)}))};
+  ordSaving = ordSaving.then(() => api('/api/arrange', body)).then(r => { ord.todo = r.todo; ord.folders.forEach((f, k) => { if (r.folders[k] && r.folders[k].key === f.key) { f.name = r.folders[k].name; f.items.forEach((i, j) => { const o = r.folders[k].items[j]; if (o && o.id === i.id) i.file = o.file; }); } }); ordDirty = false; orderState(); drawFolders(); if (!ordDrag) drawPics(); });
+  orderState();
+}
+function orderState() {
+  const total = ord.folders.reduce((n, f) => n + f.items.length, 0);
+  $('ordState').textContent = !total ? 'No approved pictures in the library yet. Build the library first.'
+    : ordDirty ? 'Saving...' : ord.todo ? `${plural(ord.todo, 'library file')} to rename or move. Press Approve to do it.`
+    : ord.numbered ? `The library matches this order: ${total} files, numbered 00001 to ${String(total).padStart(5, '0')}.` : `${total} pictures in ${plural(ord.folders.length, 'folder')}. Not numbered yet.`;
+  $('ordUnnumber').style.display = ord.numbered ? '' : 'none';
+  $('ordSel').textContent = ordPick.size ? `${ordPick.size} selected` : '';
+  ['ordFirst', 'ordLast'].forEach(id => $(id).disabled = !ordPick.size);
+}
+const pad5 = n => String(n).padStart(5, '0');
+function drawFolders() {
+  const box = $('ordFolders'), keep = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null; box.innerHTML = '';
+  ord.folders.forEach((f, k) => {
+    const d = document.createElement('div'); d.className = 'of' + (k === ordCur ? ' on' : ''); d.draggable = true;
+    const first = f.items.length ? f.items[0].number : 0, last = f.items.length ? f.items[f.items.length - 1].number : 0;
+    d.innerHTML = `<span class="n">${k + 1}</span><input data-k="${k}" title="Folder name in the library. Use / for a folder inside a folder."><span class="cnt">${f.items.length} pictures<br>${pad5(first)}–${pad5(last)}</span>`;
+    const inp = d.querySelector('input'); inp.value = f.name; inp.placeholder = f.key;
+    inp.onchange = () => { f.name = inp.value.trim(); saveOrder(); };
+    inp.onmousedown = e => e.stopPropagation(); inp.ondragstart = e => { e.preventDefault(); e.stopPropagation(); };
+    inp.onfocus = () => { d.draggable = false; }; inp.onblur = () => { d.draggable = true; };
+    d.onclick = e => { if (e.target !== inp && ordCur !== k) { ordCur = k; ordPick.clear(); drawOrder(); } };
+    d.ondragstart = e => { ordDrag = {folder: k}; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'f'); };
+    d.ondragover = e => { if (!ordDrag) return; e.preventDefault(); const r = d.getBoundingClientRect();
+      d.classList.add('over'); d.classList.toggle('after', ordDrag.folder !== undefined && e.clientY > r.top + r.height / 2); };
+    d.ondragleave = () => d.classList.remove('over', 'after');
+    d.ondrop = e => { e.preventDefault(); const after = d.classList.contains('after'); d.classList.remove('over', 'after'); if (!ordDrag) return;
+      if (ordDrag.folder !== undefined) {                       // a folder dropped on a folder: reorder
+        const from = ordDrag.folder; if (from === k) return;
+        const cur = ord.folders[ordCur], moved = ord.folders.splice(from, 1)[0]; let to = ord.folders.indexOf(f) + (after ? 1 : 0);
+        ord.folders.splice(to, 0, moved); ordCur = ord.folders.indexOf(cur);
+      } else if (ordDrag.ids && k !== ordCur) {                 // pictures dropped on another folder only show it
+        ordCur = k; ordPick.clear(); ordDrag = null; drawOrder(); return;
+      }
+      ordDrag = null; saveOrder(); drawOrder(); };
+    d.ondragend = () => { ordDrag = null; };
+    box.appendChild(d);
+  });
+  if (keep !== null) { const el = box.querySelector(`input[data-k="${keep}"]`); if (el) el.focus(); }
+}
+function movePicked(ids, to) {       // put these pictures, in their current order, at position `to` of the folder
+  const f = ord.folders[ordCur], set = new Set(ids), moving = f.items.filter(i => set.has(i.id));
+  const before = f.items.slice(0, to).filter(i => !set.has(i.id)).length, rest = f.items.filter(i => !set.has(i.id));
+  rest.splice(before, 0, ...moving); f.items = rest; saveOrder(); drawPics(); drawFolders();
+}
+function drawPics() {
+  const box = $('ordPics'), f = ord.folders[ordCur]; box.innerHTML = '';
+  if (!f) return;
+  f.items.forEach((it, k) => {
+    const d = document.createElement('div'); d.className = 'ot' + (ordPick.has(it.id) ? ' sel' : ''); d.draggable = true;
+    d.innerHTML = `<img loading="lazy" src="/img/${it.id}/after?s=360&v=${it.rev}" alt=""><span class="n">${it.number}</span><div class="nm"></div>`;
+    d.querySelector('.nm').textContent = it.file; d.title = it.file + (it.year ? ` · ${it.year}` : '') + (it.caption ? `\n${it.caption}` : '');
+    d.onclick = e => {
+      if (e.shiftKey && ordLastPick >= 0) { const lo = Math.min(ordLastPick, k), hi = Math.max(ordLastPick, k); for (let j = lo; j <= hi; j++) ordPick.add(f.items[j].id); }
+      else ordPick.has(it.id) ? ordPick.delete(it.id) : ordPick.add(it.id);
+      ordLastPick = k; drawPics(); orderState();
+    };
+    d.ondragstart = e => { ordDrag = {ids: ordPick.has(it.id) ? f.items.filter(i => ordPick.has(i.id)).map(i => i.id) : [it.id]};
+      e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'p'); setTimeout(() => d.classList.add('drag'), 0); };
+    d.ondragend = () => { ordDrag = null; d.classList.remove('drag'); };
+    d.ondragover = e => { if (!ordDrag || !ordDrag.ids) return; e.preventDefault(); const r = d.getBoundingClientRect(); d.classList.add('over'); d.classList.toggle('after', e.clientX > r.left + r.width / 2); };
+    d.ondragleave = () => d.classList.remove('over', 'after');
+    d.ondrop = e => { e.preventDefault(); if (!ordDrag || !ordDrag.ids) return; const to = k + (d.classList.contains('after') ? 1 : 0), ids = ordDrag.ids; ordDrag = null; ordPick.clear(); movePicked(ids, to); orderState(); };
+    box.appendChild(d);
+  });
+}
+let ordLastPick = -1;
+function drawOrder() { ordLastPick = -1; orderState(); drawFolders(); drawPics(); }
+const ordSort = key => { const f = ord.folders[ordCur]; if (!f) return; f.items.sort(key); ordPick.clear(); saveOrder(); drawOrder(); };
+const bare = i => i.file.replace(/^\d{5}_/, '').toLowerCase();
+$('ordByYear').onclick = () => ordSort((a, b) => (a.year || 9999) - (b.year || 9999) || bare(a).localeCompare(bare(b), undefined, {numeric: true}));
+$('ordByName').onclick = () => ordSort((a, b) => bare(a).localeCompare(bare(b), undefined, {numeric: true}));
+$('ordFirst').onclick = () => { const ids = [...ordPick]; ordPick.clear(); movePicked(ids, 0); orderState(); };
+$('ordLast').onclick = () => { const ids = [...ordPick]; ordPick.clear(); movePicked(ids, ord.folders[ordCur].items.length); orderState(); };
+async function applyOrder(numbered) {
+  const total = ord.folders.reduce((n, f) => n + f.items.length, 0);
+  if (!confirm(numbered ? `Rename the library files now?\n\n${total} files get a number in front of their name, 00001 to ${pad5(total)}, in this order, and the folders get the names shown. Files are renamed and moved, not made again. Your scans are not touched.`
+                        : 'Take the numbers off the library file names again? Your order and folder names stay saved.')) return;
+  await ordSaving; await api('/api/arrange', {numbered});
+  await tab('home'); run('export', {layout: $('optLayout').value});
+}
+$('ordApply').onclick = () => applyOrder(true); $('ordUnnumber').onclick = () => applyOrder(false);
 
 // ---- duplicates
 let dupLimit = 40;
@@ -989,6 +1116,7 @@ async function refresh() {
   if (lastJobState === 'running' && state !== 'running' && view === 'photos') load();
   if (lastJobState === 'running' && state !== 'running' && view === 'pages' && pcur < 0) loadPages();
   if (lastJobState === 'running' && state !== 'running' && view === 'dupes') loadDupes();
+  if (lastJobState === 'running' && state !== 'running' && view === 'order') loadOrder();
   lastJobState = state;
   clearTimeout(timer);
   timer = setTimeout(refresh, state === 'running' ? 1200 : (view === 'home' ? 8000 : 20000));

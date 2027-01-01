@@ -190,6 +190,18 @@ manifest.csv   one row per picture: original file, library file, year, where the
 - With exiftool installed, each copy gets its year and the names of the people in it, so Apple Photos, digiKam, Immich and similar apps can sort and search the library.
 - Export only writes inside the library folder. If you un-approve a picture, its copy is removed. Your scans are untouched throughout.
 
+### Your own order, folder names and numbered files
+
+The **Order** page shows the exported library: folders on the left, the pictures of the selected folder on the right, each with its place in the whole library (counted through the folders from 1).
+
+- Drag folders into the order you want, and type a new name for any folder (use `/` for a folder inside a folder).
+- Drag pictures into order inside a folder. Click pictures to select several (Shift-click for a range) and drag them together, or use **To start** / **To end**. **Sort folder by year** and **Sort folder by name** give a starting point.
+- Every change is saved at once, but the library is not touched until you press **Approve and rename library files**. Then each file gets a five-digit number in front of its name, `00001_`, `00002_`, ... in your order through all folders, and the folders get their new names. Files are renamed and moved, not made again.
+- `manifest.csv` lists the files in that order with their numbered names.
+- Pictures approved later join the end of their folder, and the numbers after them shift on the next build. **Remove numbers** takes the numbers off again and keeps your order.
+
+Import the library into a video editor sorted by name and the pictures arrive in your order.
+
 ### Quality check
 
 **Run quality check** on the Home page looks for photographs about to be lost, and changes nothing:
