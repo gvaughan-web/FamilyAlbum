@@ -87,7 +87,8 @@ VIDEO_DEFAULTS = {
     "motion": True,          # slow zoom on each picture
     "title_card": True, "title": "Our Family",
     "subtitle": "",          # empty = the span of years, e.g. "1943 to 2001"
-    "sections": "decade",    # a slide announcing each "decade" or "year", or "none"
+    "order": "date",         # "date" = oldest first; "library" = your order from the Order page
+    "sections": "decade",    # a slide announcing each "decade", "year" or library "folder", or "none"
     "end_text": "",          # a closing slide, e.g. "The End"; empty = none
     "show_caption": True,    # the picture's caption (typed album labels, or yours)
     "show_year": True,
@@ -114,7 +115,9 @@ def video_options(proj: Project, given: dict | None = None) -> dict:
     o["limit"] = num(o["limit"], 1, 100000, None, int) if o["limit"] not in (None, "", 0, "0") else None
     for k in ("year_from", "year_to"):
         o[k] = num(o[k], 1800, 2200, None, int) if o[k] not in (None, "") else None
-    if o["sections"] not in ("decade", "year", "none"):
+    if o["order"] not in ("date", "library"):
+        o["order"] = "date"
+    if o["sections"] not in ("decade", "year", "folder", "none"):
         o["sections"] = "decade"
     if o["text_size"] not in ("small", "medium", "large"):
         o["text_size"] = "medium"
@@ -147,7 +150,15 @@ def _picture(proj: Project, item: dict) -> np.ndarray:
 
 
 def _timeline(proj, w, h, fps, o, font):
-    items = chronological(proj)
+    folder_of = {}
+    if o["order"] == "library" or o["sections"] == "folder":
+        from .arrange import arranged
+        mine = []
+        for f in arranged(proj)["folders"]:
+            for r in f["items"]:
+                folder_of[r["item"]["id"]] = f["name"].split("/")[-1] or "Pictures"
+                mine.append(r["item"])
+    items = mine if o["order"] == "library" else chronological(proj)
     limit = o["limit"]
     if o["year_from"] or o["year_to"]:
         lo, hi = o["year_from"] or 0, o["year_to"] or 9999
@@ -168,7 +179,11 @@ def _timeline(proj, w, h, fps, o, font):
     section = None
     for it in items:
         y, src = final_year(it)
-        if o["sections"] != "none":
+        if o["sections"] == "folder":
+            if folder_of.get(it["id"]) != section:
+                section = folder_of.get(it["id"])
+                plan.append(("card", [(section or "Pictures", h // 9)], int(2.2 * fps)))
+        elif o["sections"] != "none":
             key = (y // 10 if o["sections"] == "decade" else y) if y else "undated"
             if key != section:
                 section = key

@@ -476,6 +476,14 @@ def test_video_options(tmp_path):
     assert kinds({"sections": "none", "title_card": False, "end_text": "The End"}) == ["photo"] * 3 + ["card"]
     assert kinds({"sections": "none", "title_card": False, "year_from": 1960}) == ["photo"] * 2
     assert kinds({"sections": "none", "title_card": False, "limit": 1}) == ["photo"]
+    # your own order from the Order page, with a slide naming each library folder
+    from family_archive import arrange
+    arrange.save(proj, [{"key": "1968 Trip", "name": "The big trip", "ids": []}, {"key": "1955 Summer", "name": "", "ids": []}])
+    plan = _timeline(proj, 320, 180, 10, video_options(proj, {"order": "library", "sections": "folder", "title_card": False}), None)[0]
+    assert [p[0] for p in plan] == ["card", "photo", "card", "photo", "card", "photo"]
+    assert [p[1][0][0] for p in plan if p[0] == "card"] == ["The big trip", "1955 Summer", "1962 Winter"]
+    assert [p[1]["relpath"].split("/")[0] for p in plan if p[0] == "photo"] == ["1968 Trip", "1955 Summer", "1962 Winter"]
+    proj.set_meta("arrange", {})
     o = video_options(proj, {"seconds": "abc", "fade": 99, "text_size": "huge", "limit": "", "year_to": "1970"})
     assert (o["seconds"], o["fade"], o["text_size"], o["limit"], o["year_to"]) == (4.5, 3.0, "medium", None, 1970)
 
