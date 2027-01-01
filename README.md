@@ -196,6 +196,8 @@ The **Order** page shows the exported library: folders on the left, the pictures
 
 - Drag folders into the order you want, and type a new name for any folder (use `/` for a folder inside a folder).
 - Drag pictures into order inside a folder. Click pictures to select several (Shift-click for a range) and drag them together, or use **To start** / **To end**. **Sort folder by year** and **Sort folder by name** give a starting point.
+- **Picture size** (Small to Extra large) sets how big the thumbnails are; your choice is remembered. **Select all** and **Clear** work on the open folder.
+- Double-click a picture, or press **Open** on it, to see it large with the full editor: adjust the crop, rotate, change the caption. The arrows step through the folder in your order. A picture you adjust is counted as a file to make again.
 - Every change is saved at once, but the library is not touched until you press **Approve and rename library files**. Then each file gets a five-digit number in front of its name, `00001_`, `00002_`, ... in your order through all folders, and the folders get their new names. Files are renamed and moved, not made again.
 - `manifest.csv` lists the files in that order with their numbered names.
 - Pictures approved later join the end of their folder, and the numbers after them shift on the next build. **Remove numbers** takes the numbers off again and keeps your order.

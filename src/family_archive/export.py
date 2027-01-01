@@ -12,7 +12,7 @@ import shutil
 import subprocess
 from pathlib import Path, PurePosixPath
 
-from .arrange import destinations
+from .arrange import destinations, look
 from .faces import load_faces
 from .imaging import apply_recipe, icc_profile, load_image, save_image
 from .pages import extract_region
@@ -82,7 +82,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: 
                     and proj.output in old.parents and not dest.exists():
                 dest.parent.mkdir(parents=True, exist_ok=True)       # same picture, new place: just move it
                 shutil.move(str(old), str(dest))
-                it["exported"] = {"sig": sig, "content": content, "path": str(dest)}
+                it["exported"] = {"sig": sig, "content": content, "path": str(dest), "look": look(it)}
                 proj.put(it)
                 counts["moved"] += 1
             else:
@@ -97,7 +97,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: 
                                quality=quality, icc=icc_profile(src))
                 if exiftool:
                     _tag(dest, year, people, src, caption)
-                it["exported"] = {"sig": sig, "content": content, "path": str(dest)}
+                it["exported"] = {"sig": sig, "content": content, "path": str(dest), "look": look(it)}
                 proj.put(it)
                 counts["written"] += 1
         except Exception as e:

@@ -106,11 +106,15 @@
   .of.on { border-color:var(--accent); } .of.over { border-top:4px solid var(--ok); } .of.over.after { border-top:2px solid var(--line); border-bottom:4px solid var(--ok); }
   .of .n, .ot .n { background:#0b0c0e; color:#fff; font:700 14px/24px system-ui; min-width:30px; padding:0 6px; text-align:center; border-radius:12px; flex:none; }
   .of input { flex:1; min-width:0; } .of .cnt { font-size:12px; color:var(--dim); white-space:nowrap; text-align:right; }
-  #ordPics { flex:1; min-width:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:8px; align-content:start; }
+  #ordPics { --ot:150px; flex:1; min-width:0; display:grid; grid-template-columns:repeat(auto-fill,minmax(var(--ot),1fr)); gap:8px; align-content:start; }
   .ot { position:relative; background:var(--panel); border:2px solid var(--line); border-radius:8px; overflow:hidden; cursor:grab; user-select:none; }
-  .ot img { width:100%; height:120px; object-fit:contain; background:#0e0f11; display:block; pointer-events:none; }
+  .ot img { width:100%; height:calc(var(--ot) * .78); object-fit:contain; background:#0e0f11; display:block; pointer-events:none; }
   .ot .n { position:absolute; left:5px; top:5px; font-size:15px; }
   .ot .nm { font-size:11px; padding:3px 6px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--dim); }
+  .ot .ck { position:absolute; right:5px; top:5px; width:24px; height:24px; border-radius:50%; background:#0b0c0ecc; color:#556; font:700 15px/24px system-ui; text-align:center; }
+  .ot.sel .ck { background:var(--accent); color:#0b1520; }
+  .ot .big { position:absolute; right:5px; bottom:26px; padding:2px 9px; font-size:12px; background:#0b0c0edd; border:1px solid var(--line); opacity:0; }
+  .ot:hover .big, .ot .big:focus { opacity:1; }
   .ot.sel { border-color:var(--accent); background:#232a33; } .ot.drag { opacity:.35; }
   .ot.over { box-shadow:-5px 0 0 var(--ok); } .ot.over.after { box-shadow:5px 0 0 var(--ok); }
   @media (max-width:900px) { #ordMain { display:block; } #ordFolders { width:auto; position:static; max-height:240px; margin-bottom:10px; } }
@@ -345,7 +349,10 @@
   <div id="ordTop">
     <strong id="ordState"></strong>
     <span class="spacer"></span>
-    <span id="ordSel" class="dim"></span>
+    <label>Picture size <select id="ordSize"><option value="150">Small</option><option value="230">Medium</option><option value="330">Large</option><option value="470">Extra large</option></select></label>
+    <strong id="ordSel"></strong>
+    <button id="ordAll" title="Select every picture in this folder">Select all</button>
+    <button id="ordNone">Clear</button>
     <button id="ordByYear" title="Put this folder's pictures in order of year, then name">Sort folder by year</button>
     <button id="ordByName">Sort folder by name</button>
     <button id="ordFirst" title="Move the selected pictures to the start of this folder">To start</button>
@@ -353,7 +360,7 @@
     <button id="ordUnnumber" title="Take the numbers off the file names again. Your order and folder names stay saved.">Remove numbers</button>
     <button id="ordApply" class="ok job" title="Rename the folders and number the files in the library, in this order">Approve and rename library files</button>
   </div>
-  <p class="dim" style="margin:0 0 10px">Your exported library. Drag folders (left) into the order you want and type a new name for any of them. Click a folder to see its pictures, then drag pictures into order; click pictures to select several and drag them together. The number on each picture is its place in the whole library, counted through the folders from 1. Nothing in the library changes until you press <b>Approve and rename library files</b>: then every file gets its number in front of its name (00001_, 00002_, ...) and the folders get their new names.</p>
+  <p class="dim" style="margin:0 0 10px">Your exported library. Drag folders (left) into the order you want and type a new name for any of them. Click a folder to see its pictures, then drag pictures into order; click pictures to select several (Shift-click for a range, or Select all) and drag them together. Double-click a picture, or press Open on it, to see it large and change its crop. The number on each picture is its place in the whole library, counted through the folders from 1. Nothing in the library changes until you press <b>Approve and rename library files</b>: then every file gets its number in front of its name (00001_, 00002_, ...) and the folders get their new names.</p>
   <div id="ordMain"><div id="ordFolders"></div><div id="ordPics"></div></div>
 </section>
 
@@ -489,7 +496,8 @@ function pager(el, pages) {
 }
 function render() {
   const f = $('filter').value;
-  shown = items.filter(it => matches(it, f));
+  if (pinned) { const by = new Map(items.map(i => [i.id, i])); shown = pinned.map(id => by.get(id)).filter(Boolean); }
+  else shown = items.filter(it => matches(it, f));
   const c = s => items.filter(i => i.status === s).length;
   $('counts').textContent = `${c('pending')} to review · ${c('approved')} approved · ${c('original')} kept as scanned · ${c('excluded')} left out` + (c('delete') ? ` · ${c('delete')} flagged for deletion` : '');
   const pages = Math.max(1, Math.ceil(shown.length / PAGE));
@@ -622,7 +630,9 @@ const edit = body => { if (shown[cur].status !== 'pending') body.status = 'pendi
 function closeDetail() {
   if (splitting) setSplitting(false);
   const at = shown[cur];
-  $('detail').classList.remove('open'); cur = -1; render();
+  $('detail').classList.remove('open'); cur = -1;
+  if (view === 'order' && pinned) return backToOrder();
+  render();
   const i = at ? shown.indexOf(at) : -1;   // stay on the page of the picture you were looking at
   if (i >= 0 && Math.floor(i / PAGE) !== page) { page = Math.floor(i / PAGE); render(); }
   if ($('quick').classList.contains('open')) queue.then(() => { qlist.forEach(q => { if (q.status !== 'pending') qsel.delete(q.id); }); drawQuick(); });
@@ -777,7 +787,7 @@ document.addEventListener('keydown', e => {
 // ---- people
 let view = 'home';
 function tab(name) {
-  view = name;
+  view = name; pinned = null;
   $('home').style.display = name === 'home' ? 'block' : 'none';
   $('grid').style.display = name === 'photos' ? 'grid' : 'none';
   $('people').style.display = name === 'people' ? 'block' : 'none';
@@ -806,7 +816,7 @@ function saveOrder() {            // every change is kept at once; the library f
 function orderState() {
   const total = ord.folders.reduce((n, f) => n + f.items.length, 0);
   $('ordState').textContent = !total ? 'No approved pictures in the library yet. Build the library first.'
-    : ordDirty ? 'Saving...' : ord.todo ? `${plural(ord.todo, 'library file')} to rename or move. Press Approve to do it.`
+    : ordDirty ? 'Saving...' : ord.todo ? `${plural(ord.todo, 'library file')} to rename, move or make again. Press Approve to do it.`
     : ord.numbered ? `The library matches this order: ${total} files, numbered 00001 to ${String(total).padStart(5, '0')}.` : `${total} pictures in ${plural(ord.folders.length, 'folder')}. Not numbered yet.`;
   $('ordUnnumber').style.display = ord.numbered ? '' : 'none';
   $('ordSel').textContent = ordPick.size ? `${ordPick.size} selected` : '';
@@ -852,7 +862,9 @@ function drawPics() {
   if (!f) return;
   f.items.forEach((it, k) => {
     const d = document.createElement('div'); d.className = 'ot' + (ordPick.has(it.id) ? ' sel' : ''); d.draggable = true;
-    d.innerHTML = `<img loading="lazy" src="/img/${it.id}/after?s=360&v=${it.rev}" alt=""><span class="n">${it.number}</span><div class="nm"></div>`;
+    d.innerHTML = `<img loading="lazy" src="/img/${it.id}/after?s=${ordSize > 240 ? 700 : 360}&v=${it.rev}" alt=""><span class="n">${it.number}</span><span class="ck">✓</span><button class="big" title="See it large, change the crop (or double-click)">Open</button><div class="nm"></div>`;
+    d.querySelector('.big').onclick = e => { e.stopPropagation(); openFromOrder(it.id); };
+    d.ondblclick = () => { ordPick.delete(it.id); openFromOrder(it.id); };
     d.querySelector('.nm').textContent = it.file; d.title = it.file + (it.year ? ` · ${it.year}` : '') + (it.caption ? `\n${it.caption}` : '');
     d.onclick = e => {
       if (e.shiftKey && ordLastPick >= 0) { const lo = Math.min(ordLastPick, k), hi = Math.max(ordLastPick, k); for (let j = lo; j <= hi; j++) ordPick.add(f.items[j].id); }
@@ -868,7 +880,26 @@ function drawPics() {
     box.appendChild(d);
   });
 }
-let ordLastPick = -1;
+let ordLastPick = -1, ordSize = 150, pinned = null;
+try { ordSize = parseInt(localStorage.getItem('ordSize')) || 150; } catch (e) {}
+function applyOrdSize() { $('ordPics').style.setProperty('--ot', ordSize + 'px'); $('ordSize').value = String(ordSize); }
+$('ordSize').onchange = () => { ordSize = parseInt($('ordSize').value); try { localStorage.setItem('ordSize', ordSize); } catch (e) {} applyOrdSize(); drawPics(); };
+applyOrdSize();
+$('ordAll').onclick = () => { const f = ord.folders[ordCur]; if (f) f.items.forEach(i => ordPick.add(i.id)); drawPics(); orderState(); };
+$('ordNone').onclick = () => { ordPick.clear(); drawPics(); orderState(); };
+// the big view with the crop editor, stepping through this folder in your order
+async function openFromOrder(id) {
+  await ordSaving;
+  items = await api('/api/items');
+  pinned = ord.folders[ordCur].items.map(i => i.id); render();
+  const i = shown.findIndex(x => x.id === id); if (i >= 0) open(i);
+}
+async function backToOrder() {
+  pinned = null; await queue; const keep = new Set(ordPick), y = window.scrollY;
+  ord = await api('/api/arrange'); ordCur = Math.min(ordCur, Math.max(0, ord.folders.length - 1));
+  const here = new Set((ord.folders[ordCur] || {items: []}).items.map(i => i.id)); ordPick = new Set([...keep].filter(i => here.has(i)));
+  drawOrder(); window.scrollTo(0, y);
+}
 function drawOrder() { ordLastPick = -1; orderState(); drawFolders(); drawPics(); }
 const ordSort = key => { const f = ord.folders[ordCur]; if (!f) return; f.items.sort(key); ordPick.clear(); saveOrder(); drawOrder(); };
 const bare = i => i.file.replace(/^\d{5}_/, '').toLowerCase();
