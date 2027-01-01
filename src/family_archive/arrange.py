@@ -115,6 +115,16 @@ def look(item: dict) -> str:
                                    sort_keys=True).encode()).hexdigest()[:16]
 
 
+def stale_ids(proj: Project) -> list[str]:
+    """Approved pictures that have a library copy which no longer shows your latest adjustments."""
+    out = []
+    for it in proj.items(("approved", "original")):
+        done = it.get("exported") or {}
+        if done.get("path") and (done.get("stale") or done.get("look", look(it)) != look(it)):
+            out.append(it["id"])
+    return out
+
+
 def pending_changes(proj: Project) -> int:
     """How many library files are not yet as the arrangement says: to rename, move, write, or make again
     because you adjusted the picture since the library was last built."""
@@ -123,6 +133,6 @@ def pending_changes(proj: Project) -> int:
         for r in f["items"]:
             want = proj.output / f["name"] / r["file"] if f["name"] else proj.output / r["file"]
             done = r["item"].get("exported") or {}
-            if done.get("path") != str(want) or done.get("look", look(r["item"])) != look(r["item"]):
+            if done.get("path") != str(want) or done.get("stale") or done.get("look", look(r["item"])) != look(r["item"]):
                 n += 1
     return n
