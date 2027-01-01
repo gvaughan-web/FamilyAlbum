@@ -224,11 +224,29 @@ def create_app(proj: Project) -> Flask:
     def arrange_set():
         """Save the order and folder names. Files change only when the library is built again."""
         body = request.get_json(force=True) or {}
-        if isinstance(body.get("folders"), list):
-            arrange.save(proj, body["folders"], body.get("numbered"))
-        elif "numbered" in body:
-            arrange.save(proj, (proj.get_meta("arrange") or {}).get("folders", []), body["numbered"])
-        return jsonify(arrange_view())
+        try:
+            if isinstance(body.get("folders"), list):
+                arrange.save(proj, body["folders"], body.get("numbered"))
+            elif "numbered" in body:
+                arrange.save(proj, (proj.get_meta("arrange") or {}).get("folders", []), body["numbered"])
+            kept = proj.get_meta("arrange") or {}
+        except Exception as e:                           # say so: the page must not go on as if it were saved
+            log("review", f"! could not save the order: {e}")
+            return jsonify({"error": f"The order could not be saved: {e}"}), 500
+        # a short answer, so saving stays quick however big the library is; the page checks the count
+        return jsonify({"ok": True, "pictures": sum(len(f.get("ids") or []) for f in kept.get("folders", [])),
+                        "folders": len(kept.get("folders", [])), "numbered": bool(kept.get("numbered"))})
+
+    @app.post("/api/export/changed")
+    def export_changed():
+        """Make again only the library copies of pictures you adjusted since the library was built."""
+        ids = arrange.stale_ids(proj)
+        if not ids:
+            return jsonify({"changed": 0})
+        if jobs.running():
+            return jsonify({"changed": len(ids), "busy": True})
+        jobs.start("export", {"ids": ids})
+        return jsonify({"changed": len(ids), "started": True})
 
     @app.get("/api/trash")
     def trash_list():
@@ -298,6 +316,7 @@ def create_app(proj: Project) -> Flask:
         it = item_or_404(iid)
         body = request.get_json(force=True) or {}
         op = body.get("op")
+        was = arrange.look(it)
         if op == "rot_cw":
             it["recipe"] = recipe_rotate(it["recipe"], True)
         elif op == "rot_ccw":
@@ -340,6 +359,8 @@ def create_app(proj: Project) -> Flask:
         if "year_user" in body:
             y = body["year_user"]
             it["year_user"] = int(y) if y and 1820 <= int(y) <= 2100 else None
+        if it.get("exported") and (arrange.look(it) != was or "year_user" in body):
+            it["exported"]["stale"] = True               # its library copy no longer shows what you see here
         proj.put(it)
         return jsonify(_public(it))
 

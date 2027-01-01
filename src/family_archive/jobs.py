@@ -138,9 +138,12 @@ class Jobs:
                 from .export import export
                 estimate_years(proj)
                 fmt = params.get("format") or (proj.get_meta("settings") or {}).get("format") or "jpg"
+                only = [str(i) for i in params["ids"]] if params.get("ids") else None
                 c = export(proj, fmt=fmt, layout=params.get("layout") or None,
-                           progress=progress)
-                result = (f"{c['written']} written, {c['moved']} moved to their new folder, "
+                           progress=progress, only=only)
+                result = (f"{c['written']} adjusted pictures made again in the library; nothing else was touched."
+                          if only else
+                          f"{c['written']} written, {c['moved']} moved to their new folder, "
                           f"{c['unchanged']} unchanged, {c['failed']} failed.")
             else:
                 from .video import build_video

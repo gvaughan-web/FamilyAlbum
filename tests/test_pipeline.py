@@ -524,9 +524,11 @@ def test_library_order_folder_names_and_numbering(tmp_path):
     ids = {i["file"]: i["id"] for f in view["folders"] for i in f["items"]}
 
     # Box B first and renamed; inside Box A: a3, a1, a2. Nothing on disk changes until the library is built
-    view = client.post("/api/arrange", json={"numbered": True, "folders": [
+    saved = client.post("/api/arrange", json={"numbered": True, "folders": [
         {"key": "Box B", "name": "01 Grandparents: the early years?", "ids": [ids["b2.jpg"], ids["b1.jpg"]]},
         {"key": "Box A", "name": "", "ids": [ids["a3.jpg"], ids["a1.jpg"], ids["a2.jpg"]]}]}).get_json()
+    assert saved == {"ok": True, "pictures": 5, "folders": 2, "numbered": True}      # a short, quick answer
+    view = client.get("/api/arrange").get_json()
     assert view["todo"] == 5 and (lib / "Box A" / "a1.jpg").exists()
     assert [(f["name"], [i["file"] for i in f["items"]]) for f in view["folders"]] == [
         ("01 Grandparents the early years", ["00001_b2.jpg", "00002_b1.jpg"]),
@@ -539,6 +541,20 @@ def test_library_order_folder_names_and_numbering(tmp_path):
     rows = list(csv.DictReader(open(lib / "manifest.csv", encoding="utf-8")))
     assert [r["order"] for r in rows] == ["1", "2", "3", "4", "5"] and rows[0]["library_file"].endswith("00001_b2.jpg")
     assert client.get("/api/arrange").get_json()["todo"] == 0 and export(proj, progress=quiet)["unchanged"] == 5
+
+    # adjust the crop of one approved picture: only that library file is made again, nothing else is touched
+    from family_archive.arrange import stale_ids
+    assert stale_ids(proj) == [] and client.post("/api/export/changed", json={}).get_json() == {"changed": 0}
+    a1 = ids["a1.jpg"]
+    others = {p: p.stat().st_mtime_ns for p in lib.rglob("*.jpg") if "a1" not in p.name}
+    size = (lib / "Box A" / "00004_a1.jpg").stat().st_size
+    client.post(f"/api/item/{a1}", json={"recipe": {"crop": [0.3, 0.3, 0.7, 0.7]}})
+    assert stale_ids(proj) == [a1] and client.get("/api/arrange").get_json()["todo"] == 1
+    c = export(proj, progress=quiet, only=stale_ids(proj))
+    assert c["written"] == 1 and c["moved"] == 0 and c["unchanged"] == 0
+    assert (lib / "Box A" / "00004_a1.jpg").stat().st_size != size and stale_ids(proj) == []
+    assert all(p.stat().st_mtime_ns == t for p, t in others.items())
+    assert len(list(csv.DictReader(open(lib / "manifest.csv", encoding="utf-8")))) == 5
 
     # a picture approved later joins the end of its folder and the numbers after it shift
     im = np.full((600, 900, 3), 240, np.uint8)

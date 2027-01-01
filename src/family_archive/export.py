@@ -36,9 +36,12 @@ LAYOUTS = ("source", "source_year", "date")
 
 
 def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: int = 95,
-           progress=print) -> dict:
+           progress=print, only: list[str] | None = None) -> dict:
     """Write or refresh the library. Only pictures that are new or that you changed are written again;
-    when only the folder layout changed, the existing files are moved instead of made again."""
+    when only the folder layout changed, the existing files are moved instead of made again.
+
+    only: look at just these pictures (the ones you adjusted) and leave every other file alone, without
+    even checking it; the manifest is still written in full."""
     layout = layout or (proj.get_meta("settings") or {}).get("layout") or "source"
     if layout not in LAYOUTS:
         raise SystemExit(f"Unknown library layout '{layout}'.")
@@ -74,9 +77,17 @@ def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: 
                                            people, caption, it.get("region")], sort_keys=True).encode()).hexdigest()
         sig = hashlib.sha1((content + str(dest)).encode()).hexdigest()
         prev = it.get("exported") or {}
+        if only is not None and it["id"] not in only:      # not one of the adjusted pictures: as it is
+            if prev.get("path"):
+                rows.append([order, it["relpath"], str(Path(prev["path"]).relative_to(proj.output)), it["status"],
+                             year or "", year_src, "; ".join(people), caption, json.dumps(it["recipe"])])
+            continue
         try:
             old = Path(prev["path"]) if prev.get("path") else None
-            if prev.get("sig") == sig and dest.exists():
+            if only is not None and old and old.exists() and proj.output in old.parents:
+                dest = old                                 # keep its place and name: renames wait for Approve
+                sig = hashlib.sha1((content + str(dest)).encode()).hexdigest()
+            if prev.get("sig") == sig and dest.exists() and not prev.get("stale"):
                 counts["unchanged"] += 1
             elif prev.get("content") == content and old and old != dest and old.exists() \
                     and proj.output in old.parents and not dest.exists():
@@ -106,9 +117,9 @@ def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: 
             continue
         rows.append([order, it["relpath"], str(dest.relative_to(proj.output)), it["status"],
                      year or "", year_src, "; ".join(people), caption, json.dumps(it["recipe"])])
-        progress(f"exported {n}/{len(items)}")
+        progress(f"exported {len(rows)}/{len(items)}" if only is None else f"updated {it['relpath']}")
     # remove library copies of pictures that are no longer approved
-    for it in proj.items(("pending", "excluded", "delete")):
+    for it in (proj.items(("pending", "excluded", "delete")) if only is None else []):
         prev = it.get("exported") or {}
         old = Path(prev["path"]) if prev.get("path") else None
         if old and old.exists() and proj.output in old.parents:
@@ -116,7 +127,7 @@ def export(proj: Project, fmt: str = "jpg", layout: str | None = None, quality: 
         if prev:
             it.pop("exported", None)
             proj.put(it)
-    for d in sorted((p for p in proj.output.rglob("*") if p.is_dir()), reverse=True):
+    for d in (sorted((p for p in proj.output.rglob("*") if p.is_dir()), reverse=True) if only is None else []):
         if not any(d.iterdir()):
             d.rmdir()   # tidy folders left empty when a year changed
     with open(proj.output / "manifest.csv", "w", newline="", encoding="utf-8") as fh:
